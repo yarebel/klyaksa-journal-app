@@ -1,138 +1,86 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
+  Palette,
   Calendar,
   Users,
   CreditCard,
-  BookOpen,
-  ClipboardCheck,
+  FileText,
   Plus,
-  Search,
-  Filter,
   Check,
   X,
-  AlertCircle,
-  Edit3,
+  Search,
   Trash2,
-  FileImage,
-  Download,
-  Share2,
-  ChevronRight,
-  ChevronDown,
-  Palette,
-  CalendarOff,
-  History,
+  Edit3,
+  AlertCircle,
   CheckCircle2,
-  Wallet,
-  Phone,
-  RotateCcw,
-  Database,
+  BookOpen,
+  ChevronDown,
+  ChevronUp,
+  Download,
   Upload,
+  Database,
+  Share2,
+  Ban,
+  ArrowRight,
+  Phone,
+  User,
+  SlidersHorizontal,
 } from 'lucide-react';
-import { initializeApp } from 'firebase/app';
-import {
-  getAuth,
-  signInAnonymously,
-  signInWithCustomToken,
-  onAuthStateChanged,
-} from 'firebase/auth';
-import {
-  getFirestore,
-  doc,
-  setDoc,
-  deleteDoc,
-  onSnapshot,
-  collection,
-} from 'firebase/firestore';
 
-// ============================================================================
-// ИНИЦИАЛИЗАЦИЯ ОБЛАЧНОЙ СИНХРОНИЗАЦИИ И ЛОКАЛЬНОГО ХРАНИЛИЩА
-// ============================================================================
+const STORAGE_KEYS = {
+  STUDIO_NAME: 'klyaksa_journal_studio_name_v1',
+  GROUPS: 'klyaksa_journal_groups_v1',
+  STUDENTS: 'klyaksa_journal_students_v1',
+  LESSONS: 'klyaksa_journal_lessons_v1',
+  PAYMENTS: 'klyaksa_journal_payments_v1',
+  ATTENDANCE: 'klyaksa_journal_attendance_v1',
+};
 
-const hasFirebaseConfig =
-  typeof __firebase_config !== 'undefined' && Boolean(__firebase_config);
-const firebaseConfig = hasFirebaseConfig ? JSON.parse(__firebase_config) : null;
-const firebaseApp = firebaseConfig ? initializeApp(firebaseConfig) : null;
-const auth = firebaseApp ? getAuth(firebaseApp) : null;
-const db = firebaseApp ? getFirestore(firebaseApp) : null;
-const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
-
-const LOCAL_STORAGE_KEY = 'studio_journal_local_v1';
-
-function readLocalStorageState() {
-  try {
-    const raw = window.localStorage.getItem(LOCAL_STORAGE_KEY);
-    if (!raw) return null;
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
-}
-
-function writeLocalStorageState(payload) {
-  try {
-    window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(payload));
-  } catch (err) {
-    console.error('Не удалось сохранить данные в localStorage:', err);
-  }
-}
-
-// ============================================================================
-// КОНСТАНТЫ И СПРАВОЧНИКИ ОБОЗНАЧЕНИЙ ПОСЕЩАЕМОСТИ
-// ============================================================================
-
-const MARKS_CONFIG = {
+const ATTENDANCE_STATUS = {
   present: {
-    key: 'present',
+    code: 'present',
     symbol: '✓',
-    short: 'Был',
     label: 'Был на занятии',
-    consequence: 'Списывается 1 занятие',
+    shortLabel: 'Был',
+    effect: 'Списывается 1 занятие',
     deducts: true,
-    badgeBg: 'bg-emerald-100 text-emerald-800 border-emerald-300',
-    cellBg: 'bg-emerald-50/90 hover:bg-emerald-100 text-emerald-800 border-emerald-200',
-    dotColor: 'bg-emerald-500',
+    badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-300',
+    cellClass: 'bg-emerald-500 text-white border-emerald-600 shadow-xs',
   },
   absent: {
-    key: 'absent',
+    code: 'absent',
     symbol: '×',
-    short: 'Пропуск',
     label: 'Пропустил без справки',
-    consequence: 'Занятие сгорает (−1)',
+    shortLabel: 'Пропуск',
+    effect: 'Занятие сгорает',
     deducts: true,
-    badgeBg: 'bg-rose-100 text-rose-800 border-rose-300',
-    cellBg: 'bg-rose-50/90 hover:bg-rose-100 text-rose-800 border-rose-200',
-    dotColor: 'bg-rose-500',
+    badgeClass: 'bg-rose-100 text-rose-800 border-rose-300',
+    cellClass: 'bg-rose-500 text-white border-rose-600 shadow-xs',
   },
   sick: {
-    key: 'sick',
+    code: 'sick',
     symbol: 'Б',
-    short: 'Болезнь',
     label: 'Болезнь (есть справка)',
-    consequence: 'Занятие сохраняется',
+    shortLabel: 'Болезнь',
+    effect: 'Занятие сохраняется',
     deducts: false,
-    badgeBg: 'bg-amber-100 text-amber-800 border-amber-300',
-    cellBg: 'bg-amber-50/90 hover:bg-amber-100 text-amber-800 border-amber-200',
-    dotColor: 'bg-amber-500',
+    badgeClass: 'bg-amber-100 text-amber-800 border-amber-300',
+    cellClass: 'bg-amber-400 text-stone-900 border-amber-500 shadow-xs',
   },
   cancelled: {
-    key: 'cancelled',
+    code: 'cancelled',
     symbol: 'О',
-    short: 'Отмена',
     label: 'Отмена преподавателем',
-    consequence: 'Не списывается ни у кого',
+    shortLabel: 'Отмена',
+    effect: 'Ничего не списывается',
     deducts: false,
-    badgeBg: 'bg-slate-200 text-slate-700 border-slate-300',
-    cellBg: 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300',
-    dotColor: 'bg-slate-500',
+    badgeClass: 'bg-slate-200 text-slate-700 border-slate-300',
+    cellClass: 'bg-slate-400 text-white border-slate-500',
   },
 };
 
-// ============================================================================
-// ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ ФОРМАТИРОВАНИЯ И РАСЧЁТА
-// ============================================================================
-
 function generateId(prefix = 'id') {
-  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
 function getTodayISO() {
@@ -143,77 +91,68 @@ function getTodayISO() {
   return `${y}-${m}-${d}`;
 }
 
-function formatDateShort(isoDate) {
+function formatDateRu(isoDate) {
   if (!isoDate) return '—';
-  const parts = isoDate.split('-');
-  if (parts.length !== 3) return isoDate;
-  return `${parts[2]}.${parts[1]}`;
-}
-
-function formatDateFull(isoDate) {
-  if (!isoDate) return '—';
-  const parts = isoDate.split('-');
+  const parts = String(isoDate).split('-');
   if (parts.length !== 3) return isoDate;
   return `${parts[2]}.${parts[1]}.${parts[0]}`;
 }
 
-function formatSum(amount) {
+function formatShortDateRu(isoDate) {
+  if (!isoDate) return '—';
+  const parts = String(isoDate).split('-');
+  if (parts.length !== 3) return isoDate;
+  return `${parts[2]}.${parts[1]}`;
+}
+
+function formatMoney(amount) {
   const num = Number(amount) || 0;
   return `${num.toLocaleString('ru-RU')} сум`;
 }
 
-// ============================================================================
-// ГЛАВНЫЙ КОМПОНЕНТ ПРИЛОЖЕНИЯ
-// ============================================================================
+function readStorage(key, fallback) {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    return parsed !== null && parsed !== undefined ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 export default function App() {
-  const [user, setUser] = useState(null);
+  const [activeTab, setActiveTab] = useState('journal');
 
-  // Первичное чтение из памяти браузера (localStorage)
-  const initialSaved = useMemo(() => readLocalStorageState(), []);
+  const [studioName, setStudioName] = useState(() => {
+    try {
+      return window.localStorage.getItem(STORAGE_KEYS.STUDIO_NAME) || 'Клякса';
+    } catch {
+      return 'Клякса';
+    }
+  });
+  const [isEditingStudio, setIsEditingStudio] = useState(false);
+  const [studioDraft, setStudioDraft] = useState(studioName);
 
-  // Название студии (редактируемое)
-  const [studioName, setStudioName] = useState(
-    initialSaved?.studioName || 'Клякса'
-  );
-  const [isEditingStudioName, setIsEditingStudioName] = useState(false);
-  const [studioNameDraft, setStudioNameDraft] = useState(
-    initialSaved?.studioName || 'Клякса'
-  );
+  const [groups, setGroups] = useState(() => readStorage(STORAGE_KEYS.GROUPS, []));
+  const [students, setStudents] = useState(() => readStorage(STORAGE_KEYS.STUDENTS, []));
+  const [lessons, setLessons] = useState(() => readStorage(STORAGE_KEYS.LESSONS, []));
+  const [payments, setPayments] = useState(() => readStorage(STORAGE_KEYS.PAYMENTS, []));
+  const [attendance, setAttendance] = useState(() => readStorage(STORAGE_KEYS.ATTENDANCE, {}));
 
-  // Основные коллекции данных (загружаются из localStorage, а при наличии облака синхронизируются с Firestore)
-  const [groups, setGroups] = useState(initialSaved?.groups || []);
-  const [students, setStudents] = useState(initialSaved?.students || []);
-  const [lessons, setLessons] = useState(initialSaved?.lessons || []);
-  const [payments, setPayments] = useState(initialSaved?.payments || []);
-
-  // Навигация между разделами
-  const [activeTab, setActiveTab] = useState('attendance'); // 'attendance' | 'lessons' | 'students' | 'payments' | 'history'
-  const [selectedHistoryStudentId, setSelectedHistoryStudentId] = useState('');
-
-  // Уведомления (toast)
-  const [toastMessage, setToastMessage] = useState(null);
+  const [toastMessage, setToastMessage] = useState('');
 
   // Модальные окна
-  const [lessonModalState, setLessonModalState] = useState({
-    open: false,
-    lesson: null,
-    defaultGroupId: '',
-  });
-  const [cancelLessonModal, setCancelLessonModal] = useState({
-    open: false,
-    lesson: null,
-  });
-  const [studentModalState, setStudentModalState] = useState({
-    open: false,
-    student: null,
-  });
-  const [groupModalOpen, setGroupModalOpen] = useState(false);
-  const [paymentModalState, setPaymentModalState] = useState({
-    open: false,
-    defaultStudentId: '',
-  });
-  const [backupModalOpen, setBackupModalOpen] = useState(false);
+  const [lessonModal, setLessonModal] = useState({ open: false, lesson: null });
+  const [lessonDetailsModal, setLessonDetailsModal] = useState(null);
+  const [cancelLessonModal, setCancelLessonModal] = useState(null);
+  const [studentModal, setStudentModal] = useState({ open: false, student: null });
+  const [groupModal, setGroupModal] = useState(false);
+  const [paymentModal, setPaymentModal] = useState({ open: false, preselectedStudentId: '' });
+  const [backupModal, setBackupModal] = useState(false);
+  const [activeCellPopover, setActiveCellPopover] = useState(null);
+  const [selectedHistoryStudentId, setSelectedHistoryStudentId] = useState('');
+  const [reportModal, setReportModal] = useState(null);
   const [confirmDialog, setConfirmDialog] = useState({
     open: false,
     title: '',
@@ -221,470 +160,449 @@ export default function App() {
     onConfirm: null,
   });
 
-  // Автоматическое сохранение всех изменений в localStorage браузера
+  const showToast = (msg) => {
+    setToastMessage(msg);
+  };
+
   useEffect(() => {
-    writeLocalStorageState({
-      studioName,
-      groups,
-      students,
-      lessons,
-      payments,
-      updatedAt: new Date().toISOString(),
-    });
-  }, [studioName, groups, students, lessons, payments]);
-
-  // Авторизация Firebase (если доступна среда облачного хранения)
-  useEffect(() => {
-    if (!auth) return;
-    const initAuth = async () => {
-      try {
-        if (
-          typeof __initial_auth_token !== 'undefined' &&
-          __initial_auth_token
-        ) {
-          await signInWithCustomToken(auth, __initial_auth_token);
-        } else {
-          await signInAnonymously(auth);
-        }
-      } catch (err) {
-        console.error('Ошибка авторизации:', err);
-      }
-    };
-    initAuth();
-    const unsubscribe = onAuthStateChanged(auth, setUser);
-    return () => unsubscribe();
-  }, []);
-
-  // Подписка на коллекции в Firestore (при наличии облака)
-  useEffect(() => {
-    if (!db || !user) return;
-
-    const unsubSettings = onSnapshot(
-      doc(db, 'artifacts', appId, 'users', user.uid, 'settings', 'studio'),
-      (snap) => {
-        if (snap.exists() && snap.data().name) {
-          setStudioName(snap.data().name);
-          setStudioNameDraft(snap.data().name);
-        }
-      },
-      (err) => console.error('Ошибка чтения настроек:', err)
-    );
-
-    const unsubGroups = onSnapshot(
-      collection(db, 'artifacts', appId, 'users', user.uid, 'groups'),
-      (snap) => {
-        setGroups(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-      },
-      (err) => console.error('Ошибка чтения групп:', err)
-    );
-
-    const unsubStudents = onSnapshot(
-      collection(db, 'artifacts', appId, 'users', user.uid, 'students'),
-      (snap) => {
-        setStudents(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-      },
-      (err) => console.error('Ошибка чтения учеников:', err)
-    );
-
-    const unsubLessons = onSnapshot(
-      collection(db, 'artifacts', appId, 'users', user.uid, 'lessons'),
-      (snap) => {
-        setLessons(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-      },
-      (err) => console.error('Ошибка чтения занятий:', err)
-    );
-
-    const unsubPayments = onSnapshot(
-      collection(db, 'artifacts', appId, 'users', user.uid, 'payments'),
-      (snap) => {
-        setPayments(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-      },
-      (err) => console.error('Ошибка чтения оплат:', err)
-    );
-
-    return () => {
-      unsubSettings();
-      unsubGroups();
-      unsubStudents();
-      unsubLessons();
-      unsubPayments();
-    };
-  }, [user]);
+    if (!toastMessage) return;
+    const t = setTimeout(() => setToastMessage(''), 2800);
+    return () => clearTimeout(t);
+  }, [toastMessage]);
 
   // Обновление заголовка вкладки браузера
   useEffect(() => {
     document.title = `Студия «${studioName}» — Электронный журнал`;
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.STUDIO_NAME, studioName);
+    } catch {
+      // ignore
+    }
   }, [studioName]);
 
-  // Автовыбор первого ученика для карточки при появлении учеников
+  // Автоматическое сохранение в localStorage
   useEffect(() => {
-    if (!selectedHistoryStudentId && students.length > 0) {
-      setSelectedHistoryStudentId(students[0].id);
-    }
-  }, [students, selectedHistoryStudentId]);
-
-  const showToast = (msg) => {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage((prev) => (prev === msg ? null : prev));
-    }, 3000);
-  };
-
-  const syncDoc = async (collectionName, id, data) => {
-    if (!db || !user) return;
     try {
-      await setDoc(
-        doc(db, 'artifacts', appId, 'users', user.uid, collectionName, id),
-        data
-      );
-    } catch (err) {
-      console.error(`Ошибка сохранения (${collectionName}):`, err);
+      window.localStorage.setItem(STORAGE_KEYS.GROUPS, JSON.stringify(groups));
+    } catch {
+      // ignore
     }
-  };
-
-  const removeDoc = async (collectionName, id) => {
-    if (!db || !user) return;
-    try {
-      await deleteDoc(
-        doc(db, 'artifacts', appId, 'users', user.uid, collectionName, id)
-      );
-    } catch (err) {
-      console.error(`Ошибка удаления (${collectionName}):`, err);
-    }
-  };
-
-  // Карта групп для быстрого доступа
-  const groupsMap = useMemo(() => {
-    const map = {};
-    groups.forEach((g) => {
-      map[g.id] = g;
-    });
-    return map;
   }, [groups]);
 
-  // Автоматический расчёт статистики и остатка абонементов по каждому ученику
-  // Формула: Остаток = все оплаченные занятия − посещения (✓) − пропуски без справки (×)
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.STUDENTS, JSON.stringify(students));
+    } catch {
+      // ignore
+    }
+  }, [students]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.LESSONS, JSON.stringify(lessons));
+    } catch {
+      // ignore
+    }
+  }, [lessons]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.PAYMENTS, JSON.stringify(payments));
+    } catch {
+      // ignore
+    }
+  }, [payments]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.ATTENDANCE, JSON.stringify(attendance));
+    } catch {
+      // ignore
+    }
+  }, [attendance]);
+
+  // Безопасная попытка скрыть плавающий ярлык Netlify, если доступен в DOM
+  useEffect(() => {
+    const hideNetlifyBadge = () => {
+      try {
+        const rootEl = document.getElementById('root');
+        Array.from(document.body.children).forEach((el) => {
+          if (!el || el === rootEl || el.tagName === 'SCRIPT' || el.tagName === 'STYLE') {
+            return;
+          }
+          const text = (el.textContent || '').trim();
+          const id = (el.id || '').toLowerCase();
+          if (text.includes('Powered by Netlify') || id.includes('netlify')) {
+            el.style.setProperty('display', 'none', 'important');
+          }
+        });
+      } catch {
+        // ignore cross-origin or DOM errors
+      }
+    };
+
+    hideNetlifyBadge();
+    const timer = setInterval(hideNetlifyBadge, 1200);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Расчёт статистики по каждому ученику по строгой формуле:
+  // Остаток = все оплаченные занятия - посещения (✓) - пропуски без справки (×)
   const studentStatsMap = useMemo(() => {
     const map = {};
-
     students.forEach((st) => {
       const stPayments = payments
         .filter((p) => p.studentId === st.id)
-        .sort((a, b) => b.date.localeCompare(a.date));
+        .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
 
-      const totalPaid = stPayments.reduce(
-        (sum, p) => sum + (Number(p.lessonsCount) || 0),
-        0
-      );
-      const totalMoney = stPayments.reduce(
-        (sum, p) => sum + (Number(p.amount) || 0),
-        0
-      );
+      const paidLessons = stPayments.reduce((sum, p) => sum + (Number(p.lessonsCount) || 0), 0);
+      const totalPaidMoney = stPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
       const lastPaymentDate = stPayments.length > 0 ? stPayments[0].date : null;
 
-      let presentCount = 0;
-      let absentUnexcusedCount = 0;
+      let attendedCount = 0;
+      let unexcusedCount = 0;
       let sickCount = 0;
       let cancelledCount = 0;
 
-      lessons.forEach((les) => {
-        const markKey = les.attendance?.[st.id];
-        if (!markKey) return;
-        if (markKey === 'present') presentCount += 1;
-        else if (markKey === 'absent') absentUnexcusedCount += 1;
-        else if (markKey === 'sick') sickCount += 1;
-        else if (markKey === 'cancelled') cancelledCount += 1;
+      lessons.forEach((lesson) => {
+        const key = `${lesson.id}_${st.id}`;
+        const status = attendance[key];
+        if (status === 'present') attendedCount += 1;
+        else if (status === 'absent') unexcusedCount += 1;
+        else if (status === 'sick') sickCount += 1;
+        else if (status === 'cancelled') cancelledCount += 1;
       });
 
-      const usedCount = presentCount + absentUnexcusedCount;
-      const savedCount = sickCount + cancelledCount;
-      const balance = totalPaid - usedCount;
+      const usedLessons = attendedCount + unexcusedCount;
+      const remainingLessons = paidLessons - usedLessons;
 
       map[st.id] = {
-        totalPaid,
-        totalMoney,
+        paidLessons,
+        totalPaidMoney,
         lastPaymentDate,
-        presentCount,
-        absentUnexcusedCount,
+        attendedCount,
+        unexcusedCount,
         sickCount,
         cancelledCount,
-        usedCount,
-        savedCount,
-        balance,
-        payments: stPayments,
+        usedLessons,
+        remainingLessons,
+        paymentsList: stPayments,
       };
     });
-
     return map;
-  }, [students, payments, lessons]);
+  }, [students, payments, lessons, attendance]);
 
-  // Обработчик выставления/изменения отметки посещаемости в ячейке
-  const handleSetAttendanceMark = (lessonId, studentId, markKey) => {
-    setLessons((prev) =>
-      prev.map((les) => {
-        if (les.id !== lessonId) return les;
-        const nextAttendance = { ...(les.attendance || {}) };
-        if (markKey === null) {
-          delete nextAttendance[studentId];
-        } else {
-          nextAttendance[studentId] = markKey;
-        }
-        const updated = { ...les, attendance: nextAttendance };
-        syncDoc('lessons', lessonId, updated);
-        return updated;
-      })
-    );
-  };
-
-  // Сохранение занятия (создание или редактирование)
-  const handleSaveLesson = (lessonData) => {
-    if (lessonData.id) {
-      setLessons((prev) =>
-        prev.map((l) => {
-          if (l.id !== lessonData.id) return l;
-          const updated = { ...l, ...lessonData };
-          syncDoc('lessons', updated.id, updated);
-          return updated;
-        })
-      );
-      showToast('Занятие обновлено');
+  // Обработчики названия студии
+  const handleSaveStudioName = () => {
+    const trimmed = studioDraft.trim();
+    if (trimmed) {
+      setStudioName(trimmed);
+      showToast(`Название изменено на «${trimmed}»`);
     } else {
-      const newLesson = {
-        ...lessonData,
-        id: generateId('les'),
-        status: lessonData.status || 'active',
-        cancelReason: lessonData.cancelReason || '',
-        attendance: lessonData.attendance || {},
-      };
-      setLessons((prev) => [...prev, newLesson]);
-      syncDoc('lessons', newLesson.id, newLesson);
-      showToast('Новое занятие добавлено в журнал');
+      setStudioDraft(studioName);
     }
-    setLessonModalState({ open: false, lesson: null, defaultGroupId: '' });
+    setIsEditingStudio(false);
   };
 
-  // Отмена занятия преподавателем для всей группы + опциональный перенос на новую дату
-  const handleConfirmCancelLesson = ({
-    lessonId,
-    reason,
-    reschedule,
-    newDate,
-    newTopic,
-  }) => {
-    const targetLesson = lessons.find((l) => l.id === lessonId);
-    if (!targetLesson) return;
-
-    const groupStudents = students.filter(
-      (s) => s.groupId === targetLesson.groupId
-    );
-    const cancelledAttendance = { ...(targetLesson.attendance || {}) };
-    groupStudents.forEach((st) => {
-      cancelledAttendance[st.id] = 'cancelled';
-    });
-
-    const cancelledLessonObj = {
-      ...targetLesson,
-      status: 'cancelled',
-      cancelReason: reason,
-      attendance: cancelledAttendance,
+  // Обработчики групп
+  const handleAddGroup = (name, description) => {
+    const newGroup = {
+      id: generateId('grp'),
+      name: name.trim(),
+      description: description.trim(),
     };
-    syncDoc('lessons', cancelledLessonObj.id, cancelledLessonObj);
-
-    let rescheduledLessonObj = null;
-    if (reschedule && newDate) {
-      rescheduledLessonObj = {
-        id: generateId('les'),
-        date: newDate,
-        groupId: targetLesson.groupId,
-        topic: newTopic.trim() || targetLesson.topic,
-        materials: targetLesson.materials || '',
-        technique: targetLesson.technique || '',
-        notes: `Перенос занятия от ${formatDateFull(targetLesson.date)}${
-          reason ? ` (${reason})` : ''
-        }`,
-        status: 'active',
-        cancelReason: '',
-        attendance: {},
-      };
-      syncDoc('lessons', rescheduledLessonObj.id, rescheduledLessonObj);
-    }
-
-    setLessons((prev) => {
-      const updated = prev.map((l) =>
-        l.id === lessonId ? cancelledLessonObj : l
-      );
-      return rescheduledLessonObj ? [...updated, rescheduledLessonObj] : updated;
-    });
-
-    setCancelLessonModal({ open: false, lesson: null });
-    showToast(
-      reschedule && newDate
-        ? `Занятие отменено (О) и перенесено на ${formatDateFull(newDate)}`
-        : 'Занятие отменено преподавателем (О) — списаний нет'
-    );
+    setGroups((prev) => [...prev, newGroup]);
+    showToast(`Группа «${newGroup.name}» создана`);
   };
 
-  // Удаление занятия
-  const handleDeleteLesson = (lesson) => {
+  const handleDeleteGroup = (group) => {
+    const count = students.filter((s) => s.groupId === group.id).length;
+    if (count > 0) {
+      showToast(`В группе есть ученики (${count} чел.). Сначала переведите их.`);
+      return;
+    }
     setConfirmDialog({
       open: true,
-      title: 'Удалить занятие?',
-      description: `Занятие «${lesson.topic}» от ${formatDateFull(
-        lesson.date
-      )} и все отметки за этот день будут удалены, а остатки абонементов пересчитаются.`,
+      title: `Удалить группу «${group.name}»?`,
+      description: 'Это действие нельзя отменить.',
       onConfirm: () => {
-        setLessons((prev) => prev.filter((l) => l.id !== lesson.id));
-        removeDoc('lessons', lesson.id);
+        setGroups((prev) => prev.filter((g) => g.id !== group.id));
         setConfirmDialog({ open: false, title: '', description: '', onConfirm: null });
-        showToast('Занятие удалено');
+        showToast('Группа удалена');
       },
     });
   };
 
-  // Сохранение ученика
-  const handleSaveStudent = (studentData) => {
-    if (studentData.id) {
-      setStudents((prev) =>
-        prev.map((s) => {
-          if (s.id !== studentData.id) return s;
-          const updated = { ...s, ...studentData };
-          syncDoc('students', updated.id, updated);
-          return updated;
-        })
-      );
-      showToast('Данные ученика сохранены');
+  // Обработчики учеников
+  const handleSaveStudent = (data) => {
+    if (data.id) {
+      setStudents((prev) => prev.map((s) => (s.id === data.id ? { ...s, ...data } : s)));
+      showToast('Данные ученика обновлены');
     } else {
-      const newStudent = {
-        ...studentData,
-        id: generateId('st'),
+      const created = {
+        ...data,
+        id: generateId('stu'),
+        createdAt: getTodayISO(),
       };
-      setStudents((prev) => [...prev, newStudent]);
-      syncDoc('students', newStudent.id, newStudent);
+      setStudents((prev) => [...prev, created]);
       if (!selectedHistoryStudentId) {
-        setSelectedHistoryStudentId(newStudent.id);
+        setSelectedHistoryStudentId(created.id);
       }
-      showToast('Ученик добавлен в журнал');
+      showToast(`Ученик ${created.lastName} ${created.firstName} добавлен`);
     }
-    setStudentModalState({ open: false, student: null });
+    setStudentModal({ open: false, student: null });
   };
 
-  // Удаление ученика
   const handleDeleteStudent = (student) => {
     setConfirmDialog({
       open: true,
-      title: 'Удалить карточку ученика?',
-      description: `Ученик ${student.lastName} ${student.firstName} будет удалён из списка.`,
+      title: `Удалить ученика ${student.lastName} ${student.firstName}?`,
+      description: 'Будут также удалены его отметки посещаемости и история оплат.',
       onConfirm: () => {
         setStudents((prev) => prev.filter((s) => s.id !== student.id));
-        removeDoc('students', student.id);
+        setPayments((prev) => prev.filter((p) => p.studentId !== student.id));
+        setAttendance((prev) => {
+          const next = { ...prev };
+          Object.keys(next).forEach((k) => {
+            if (k.endsWith(`_${student.id}`)) delete next[k];
+          });
+          return next;
+        });
+        if (selectedHistoryStudentId === student.id) {
+          setSelectedHistoryStudentId('');
+        }
         setConfirmDialog({ open: false, title: '', description: '', onConfirm: null });
         showToast('Ученик удалён');
       },
     });
   };
 
-  // Добавление новой оплаты / абонемента
-  const handleAddPayment = (paymentData) => {
-    const newPayment = {
-      ...paymentData,
-      id: generateId('pay'),
-    };
-    setPayments((prev) => [newPayment, ...prev]);
-    syncDoc('payments', newPayment.id, newPayment);
-    setPaymentModalState({ open: false, defaultStudentId: '' });
-    showToast(`Добавлен абонемент: +${paymentData.lessonsCount} зан.`);
+  // Обработчики занятий
+  const handleSaveLesson = (data) => {
+    if (data.id) {
+      setLessons((prev) => prev.map((l) => (l.id === data.id ? { ...l, ...data } : l)));
+      showToast('Занятие обновлено');
+    } else {
+      const created = {
+        ...data,
+        id: generateId('les'),
+        status: 'scheduled',
+        cancelReason: '',
+      };
+      setLessons((prev) => [...prev, created]);
+      showToast(`Добавлено занятие от ${formatDateRu(created.date)}`);
+    }
+    setLessonModal({ open: false, lesson: null });
   };
 
-  // Удаление записи об оплате
-  const handleDeletePayment = (payment) => {
+  const handleDeleteLesson = (lesson) => {
     setConfirmDialog({
       open: true,
-      title: 'Удалить запись об оплате?',
-      description: `Оплата от ${formatDateFull(payment.date)} (+${
-        payment.lessonsCount
-      } зан., ${formatSum(
-        payment.amount
-      )}) будет удалена, остаток занятий пересчитается.`,
+      title: `Удалить занятие от ${formatDateRu(lesson.date)}?`,
+      description: 'Все отметки посещаемости за эту дату будут удалены, а остатки пересчитаются.',
       onConfirm: () => {
-        setPayments((prev) => prev.filter((p) => p.id !== payment.id));
-        removeDoc('payments', payment.id);
+        setLessons((prev) => prev.filter((l) => l.id !== lesson.id));
+        setAttendance((prev) => {
+          const next = { ...prev };
+          Object.keys(next).forEach((k) => {
+            if (k.startsWith(`${lesson.id}_`)) delete next[k];
+          });
+          return next;
+        });
         setConfirmDialog({ open: false, title: '', description: '', onConfirm: null });
-        showToast('Запись об оплате удалена');
+        setLessonDetailsModal(null);
+        showToast('Занятие удалено');
       },
     });
   };
 
-  // Восстановление всей базы из резервной копии JSON
-  const handleRestoreBackup = (data) => {
-    if (data.studioName) {
-      setStudioName(data.studioName);
-      setStudioNameDraft(data.studioName);
-      syncDoc('settings', 'studio', { name: data.studioName });
-    }
-    if (Array.isArray(data.groups)) {
-      setGroups(data.groups);
-      data.groups.forEach((g) => syncDoc('groups', g.id, g));
-    }
-    if (Array.isArray(data.students)) {
-      setStudents(data.students);
-      data.students.forEach((s) => syncDoc('students', s.id, s));
-    }
-    if (Array.isArray(data.lessons)) {
-      setLessons(data.lessons);
-      data.lessons.forEach((l) => syncDoc('lessons', l.id, l));
-    }
-    if (Array.isArray(data.payments)) {
-      setPayments(data.payments);
-      data.payments.forEach((p) => syncDoc('payments', p.id, p));
-    }
-    setBackupModalOpen(false);
-    showToast('Данные успешно восстановлены из резервной копии');
+  // Отмена занятия преподавателем для всей группы + опциональный перенос
+  const handleCancelLessonByTeacher = ({ lesson, reason, rescheduleDate, newTopic }) => {
+    const groupStudents = students.filter((s) => s.groupId === lesson.groupId);
+
+    setLessons((prev) => {
+      const updated = prev.map((l) =>
+        l.id === lesson.id
+          ? {
+              ...l,
+              status: 'cancelled',
+              cancelReason: reason.trim() || 'Отмена по инициативе преподавателя',
+            }
+          : l
+      );
+      if (rescheduleDate) {
+        updated.push({
+          id: generateId('les'),
+          date: rescheduleDate,
+          groupId: lesson.groupId,
+          topic: (newTopic || lesson.topic).trim(),
+          materials: lesson.materials || '',
+          technique: lesson.technique || '',
+          notes: `Перенос занятия с ${formatDateRu(lesson.date)}`,
+          status: 'scheduled',
+          cancelReason: '',
+        });
+      }
+      return updated;
+    });
+
+    // Проставляем «О» всем ученикам группы — ничего не списывается
+    setAttendance((prev) => {
+      const next = { ...prev };
+      groupStudents.forEach((st) => {
+        next[`${lesson.id}_${st.id}`] = 'cancelled';
+      });
+      return next;
+    });
+
+    setCancelLessonModal(null);
+    setLessonDetailsModal(null);
+    showToast(
+      rescheduleDate
+        ? `Занятие отменено (О) и перенесено на ${formatDateRu(rescheduleDate)}`
+        : 'Занятие отменено преподавателем, занятия сохранены'
+    );
   };
 
-  // Открыть индивидуальную историю конкретного ученика
-  const handleOpenStudentHistory = (studentId) => {
+  // Установка / исправление отметки посещаемости
+  const handleSetAttendance = (lessonId, studentId, statusCode) => {
+    const key = `${lessonId}_${studentId}`;
+    setAttendance((prev) => {
+      const next = { ...prev };
+      if (!statusCode) {
+        delete next[key];
+      } else {
+        next[key] = statusCode;
+      }
+      return next;
+    });
+  };
+
+  // Оформление оплаты / абонемента
+  const handleAddPayment = (paymentData) => {
+    const created = {
+      id: generateId('pay'),
+      studentId: paymentData.studentId,
+      date: paymentData.date,
+      lessonsCount: Number(paymentData.lessonsCount),
+      amount: Number(paymentData.amount) || 0,
+      comment: (paymentData.comment || '').trim(),
+    };
+    setPayments((prev) => [created, ...prev]);
+    setPaymentModal({ open: false, preselectedStudentId: '' });
+    showToast(`Зачислено ${created.lessonsCount} зан.`);
+  };
+
+  const handleDeletePayment = (payment) => {
+    setConfirmDialog({
+      open: true,
+      title: 'Удалить запись об оплате?',
+      description: `Оплата от ${formatDateRu(payment.date)} на ${payment.lessonsCount} зан. будет удалена, остаток пересчитается.`,
+      onConfirm: () => {
+        setPayments((prev) => prev.filter((p) => p.id !== payment.id));
+        setConfirmDialog({ open: false, title: '', description: '', onConfirm: null });
+        showToast('Оплата удалена');
+      },
+    });
+  };
+
+  // Резервное копирование JSON
+  const handleExportBackup = () => {
+    const payload = {
+      app: 'KlyaksaJournal',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      studioName,
+      groups,
+      students,
+      lessons,
+      payments,
+      attendance,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `zhurnal_${studioName.replace(/[^a-zA-Zа-яА-Я0-9_-]/g, '_')}_${getTodayISO()}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    showToast('Резервная копия скачана');
+  };
+
+  const handleImportBackup = (file) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const data = JSON.parse(String(ev.target?.result || '{}'));
+        if (!Array.isArray(data.students) || !Array.isArray(data.groups)) {
+          showToast('Неверный формат файла резервной копии');
+          return;
+        }
+        if (data.studioName) setStudioName(String(data.studioName));
+        setGroups(data.groups || []);
+        setStudents(data.students || []);
+        setLessons(data.lessons || []);
+        setPayments(data.payments || []);
+        setAttendance(data.attendance || {});
+        setBackupModal(false);
+        showToast('Данные успешно восстановлены');
+      } catch {
+        showToast('Ошибка при чтении файла');
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const handleResetAllData = () => {
+    setConfirmDialog({
+      open: true,
+      title: 'Очистить весь журнал?',
+      description: 'Все группы, ученики, занятия, отметки и оплаты будут полностью удалены.',
+      onConfirm: () => {
+        setGroups([]);
+        setStudents([]);
+        setLessons([]);
+        setPayments([]);
+        setAttendance({});
+        setSelectedHistoryStudentId('');
+        setBackupModal(false);
+        setConfirmDialog({ open: false, title: '', description: '', onConfirm: null });
+        showToast('Журнал полностью очищен');
+      },
+    });
+  };
+
+  const navItems = [
+    { id: 'journal', label: 'Журнал', fullLabel: 'Посещаемость', icon: Calendar },
+    { id: 'lessons', label: 'Темы', fullLabel: 'Занятия и темы', icon: BookOpen },
+    { id: 'students', label: 'Ученики', fullLabel: 'Ученики', icon: Users },
+    { id: 'payments', label: 'Оплаты', fullLabel: 'Оплаты и абонементы', icon: CreditCard },
+    { id: 'history', label: 'Карточка', fullLabel: 'История ученика', icon: FileText },
+  ];
+
+  const openStudentHistory = (studentId) => {
     setSelectedHistoryStudentId(studentId);
     setActiveTab('history');
   };
 
-  // Сохранение названия студии
-  const handleSaveStudioName = () => {
-    const cleaned = studioNameDraft.trim();
-    if (cleaned) {
-      setStudioName(cleaned);
-      syncDoc('settings', 'studio', { name: cleaned });
-      showToast(`Название студии изменено на «${cleaned}»`);
-    } else {
-      setStudioNameDraft(studioName);
-    }
-    setIsEditingStudioName(false);
-  };
-
-  const navItems = [
-    { id: 'attendance', label: 'Посещаемость', shortLabel: 'Журнал', icon: ClipboardCheck },
-    { id: 'lessons', label: 'Занятия и темы', shortLabel: 'Темы', icon: BookOpen },
-    { id: 'students', label: 'Ученики', shortLabel: 'Ученики', icon: Users },
-    { id: 'payments', label: 'Оплаты', shortLabel: 'Оплаты', icon: CreditCard },
-    { id: 'history', label: 'История ученика', shortLabel: 'Карточка', icon: History },
-  ];
-
   return (
-    <div className="min-h-screen bg-stone-50 text-stone-900 flex flex-col overflow-x-hidden pb-[calc(5.25rem+env(safe-area-inset-bottom))] lg:pb-8">
-      {/* Стили адаптации под iPhone 12 (safe-area, защита от автозума Safari при 16px, анимация шторок) */}
+    <div className="min-h-screen bg-[#FAF7F2] text-stone-800 flex flex-col pb-28 sm:pb-12 selection:bg-amber-200">
       <style>{`
-        .no-scrollbar::-webkit-scrollbar { display: none; }
-        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
         @keyframes sheetSlideUp {
-          from { transform: translateY(100%); opacity: 0.7; }
+          from { transform: translateY(24px); opacity: 0.4; }
           to { transform: translateY(0); opacity: 1; }
         }
         .animate-sheet-up {
-          animation: sheetSlideUp 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+          animation: sheetSlideUp 0.2s cubic-bezier(0.22, 1, 0.36, 1);
         }
         @media (max-width: 639px) {
           input[type="text"],
           input[type="number"],
           input[type="date"],
+          input[type="tel"],
           select,
           textarea {
             font-size: 16px !important;
@@ -692,47 +610,48 @@ export default function App() {
         }
       `}</style>
 
-      {/* ВЕРХНЯЯ ШАПКА ПРИЛОЖЕНИЯ (С УЧЁТОМ ЧЁЛКИ IPHONE 12) */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-stone-200 shadow-2xs pt-[env(safe-area-inset-top)]">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2">
-          {/* Логотип и редактируемое название студии */}
-          <div className="flex items-center gap-2 min-w-0 flex-1">
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-gradient-to-br from-amber-500 via-orange-500 to-rose-500 flex items-center justify-center text-white shadow-sm shrink-0">
-              <Palette className="w-4 h-4 sm:w-5 sm:h-5" />
-            </div>
-            <div className="min-w-0 flex-1">
-              {isEditingStudioName ? (
-                <div className="flex items-center gap-1">
+      {/* ВЕРХНЯЯ ЗАКРЕПЛЁННАЯ ШАПКА + НАВИГАЦИЯ (НА СМАРТФОНЕ СВЕРХУ, ЧТОБЫ НИЗ НЕ ПЕРЕКРЫВАЛСЯ) */}
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-stone-200/90 pt-[env(safe-area-inset-top)] shadow-2xs">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6">
+          <div className="h-14 sm:h-16 flex items-center justify-between gap-2">
+            {/* Логотип и редактируемое название студии */}
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-br from-amber-500 to-orange-600 text-white flex items-center justify-center shadow-xs shrink-0">
+                <Palette className="w-5 h-5" />
+              </div>
+
+              {isEditingStudio ? (
+                <div className="flex items-center gap-1.5 min-w-0 flex-1 max-w-xs">
                   <input
                     type="text"
-                    autoFocus
-                    value={studioNameDraft}
-                    onChange={(e) => setStudioNameDraft(e.target.value)}
+                    value={studioDraft}
+                    onChange={(e) => setStudioDraft(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') handleSaveStudioName();
                       if (e.key === 'Escape') {
-                        setStudioNameDraft(studioName);
-                        setIsEditingStudioName(false);
+                        setStudioDraft(studioName);
+                        setIsEditingStudio(false);
                       }
                     }}
-                    placeholder="Название"
-                    className="px-2 py-1 text-base font-bold text-stone-900 bg-amber-50 border border-amber-400 rounded-xl focus:outline-none w-32 sm:w-52"
+                    autoFocus
+                    className="w-full px-2.5 py-1 rounded-lg border border-amber-400 bg-amber-50/40 text-stone-900 font-bold text-base focus:outline-none"
+                    placeholder="Название студии"
                   />
                   <button
                     type="button"
                     onClick={handleSaveStudioName}
-                    className="w-9 h-9 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 flex items-center justify-center cursor-pointer shrink-0"
-                    title="Сохранить название"
+                    className="p-2 rounded-lg bg-emerald-600 text-white shrink-0"
+                    title="Сохранить"
                   >
                     <Check className="w-4 h-4" />
                   </button>
                   <button
                     type="button"
                     onClick={() => {
-                      setStudioNameDraft(studioName);
-                      setIsEditingStudioName(false);
+                      setStudioDraft(studioName);
+                      setIsEditingStudio(false);
                     }}
-                    className="w-9 h-9 rounded-xl bg-stone-100 text-stone-600 hover:bg-stone-200 flex items-center justify-center cursor-pointer shrink-0"
+                    className="p-2 rounded-lg bg-stone-100 text-stone-600 shrink-0"
                     title="Отмена"
                   >
                     <X className="w-4 h-4" />
@@ -742,26 +661,58 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    setStudioNameDraft(studioName);
-                    setIsEditingStudioName(true);
+                    setStudioDraft(studioName);
+                    setIsEditingStudio(true);
                   }}
-                  className="group flex items-center gap-1 text-left rounded-lg hover:bg-stone-100/80 px-1 py-0.5 -ml-1 transition-colors cursor-pointer max-w-full"
+                  className="text-left min-w-0 group flex flex-col justify-center"
                   title="Нажмите, чтобы изменить название студии"
                 >
-                  <h1 className="text-[15px] sm:text-lg font-extrabold tracking-tight text-stone-900 truncate">
-                    «{studioName}»
-                  </h1>
-                  <Edit3 className="w-3.5 h-3.5 text-stone-400 group-hover:text-amber-600 shrink-0 transition-colors" />
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-extrabold text-base sm:text-lg text-stone-900 truncate">
+                      «{studioName}»
+                    </span>
+                    <Edit3 className="w-3.5 h-3.5 text-stone-400 group-hover:text-amber-600 shrink-0" />
+                  </div>
+                  <span className="text-[11px] text-stone-500 leading-tight truncate">
+                    Журнал преподавателя
+                  </span>
                 </button>
               )}
-              <p className="text-[10px] sm:text-xs text-stone-500 truncate leading-tight">
-                Журнал преподавателя
-              </p>
+            </div>
+
+            {/* Быстрые кнопки действий в шапке */}
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setBackupModal(true)}
+                className="min-h-[40px] min-w-[40px] p-2 rounded-xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-700 flex items-center justify-center transition"
+                title="Резервная копия и сохранение данных"
+              >
+                <Database className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPaymentModal({ open: true, preselectedStudentId: '' })}
+                className="min-h-[40px] px-2.5 sm:px-3.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-semibold text-xs sm:text-sm flex items-center gap-1 transition"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Оплата</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setLessonModal({ open: true, lesson: null })}
+                className="min-h-[40px] px-2.5 sm:px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-semibold text-xs sm:text-sm flex items-center gap-1 shadow-xs transition"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Урок</span>
+              </button>
             </div>
           </div>
 
-          {/* Навигация для больших экранов */}
-          <nav className="hidden lg:flex items-center gap-1 bg-stone-100 p-1 rounded-2xl border border-stone-200/70">
+          {/* ПАНЕЛЬ РАЗДЕЛОВ В ШАПКЕ */}
+          <nav className="grid grid-cols-5 gap-1 pb-2 pt-0.5">
             {navItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
@@ -770,326 +721,339 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs xl:text-sm font-semibold transition-all cursor-pointer ${
+                  className={`min-h-[42px] px-1.5 py-1.5 rounded-xl flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 text-[11px] sm:text-sm font-semibold transition ${
                     isActive
-                      ? 'bg-white text-stone-900 shadow-xs'
-                      : 'text-stone-600 hover:text-stone-900 hover:bg-white/50'
+                      ? 'bg-stone-900 text-white shadow-xs'
+                      : 'text-stone-600 hover:bg-stone-100'
                   }`}
                 >
-                  <Icon
-                    className={`w-4 h-4 ${
-                      isActive ? 'text-amber-600' : 'text-stone-400'
-                    }`}
-                  />
-                  <span>{item.label}</span>
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="sm:hidden truncate max-w-full">{item.label}</span>
+                  <span className="hidden sm:inline truncate">{item.fullLabel}</span>
                 </button>
               );
             })}
           </nav>
-
-          {/* Быстрые действия в шапке (зоны касания >= 40-44px для пальца на iPhone 12) */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setBackupModalOpen(true)}
-              className="w-10 h-10 rounded-xl bg-stone-100 hover:bg-stone-200 active:scale-95 text-stone-700 flex items-center justify-center transition-all cursor-pointer"
-              title="Сохранение данных и резервная копия"
-            >
-              <Database className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setPaymentModalState({ open: true, defaultStudentId: '' })
-              }
-              className="h-10 px-2.5 sm:px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 active:scale-95 text-emerald-800 border border-emerald-200 text-xs font-bold inline-flex items-center gap-1 transition-all cursor-pointer"
-              title="Записать оплату абонемента"
-            >
-              <Wallet className="w-3.5 h-3.5 shrink-0" />
-              <span>+ Оплата</span>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setLessonModalState({
-                  open: true,
-                  lesson: null,
-                  defaultGroupId: groups[0]?.id || '',
-                })
-              }
-              className="h-10 px-3 sm:px-3.5 rounded-xl bg-amber-600 hover:bg-amber-700 active:scale-95 text-white text-xs sm:text-sm font-bold shadow-xs inline-flex items-center gap-1 transition-all cursor-pointer"
-            >
-              <Plus className="w-4 h-4 shrink-0" />
-              <span className="hidden sm:inline">Занятие</span>
-              <span className="sm:hidden">Урок</span>
-            </button>
-          </div>
         </div>
       </header>
 
-      {/* ОСНОВНОЕ СОДЕРЖИМОЕ РАЗДЕЛОВ */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-2.5 sm:px-6 py-3 sm:py-6">
-        {activeTab === 'attendance' && (
+      {/* ОСНОВНОЕ СОДЕРЖИМОЕ */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 pt-3 sm:pt-6">
+        {activeTab === 'journal' && (
           <AttendanceJournalSection
             groups={groups}
-            groupsMap={groupsMap}
             students={students}
             lessons={lessons}
+            attendance={attendance}
             studentStatsMap={studentStatsMap}
-            onSetMark={handleSetAttendanceMark}
-            onAddLesson={(defaultGroupId) =>
-              setLessonModalState({ open: true, lesson: null, defaultGroupId })
-            }
-            onEditLesson={(lesson) =>
-              setLessonModalState({ open: true, lesson, defaultGroupId: '' })
-            }
-            onCancelLesson={(lesson) =>
-              setCancelLessonModal({ open: true, lesson })
-            }
-            onOpenStudentHistory={handleOpenStudentHistory}
-            onOpenPayment={(studentId) =>
-              setPaymentModalState({ open: true, defaultStudentId: studentId })
-            }
-            onOpenGroups={() => setGroupModalOpen(true)}
-            onAddStudent={() =>
-              setStudentModalState({ open: true, student: null })
-            }
+            onOpenNewLesson={() => setLessonModal({ open: true, lesson: null })}
+            onOpenLessonDetails={(lesson) => setLessonDetailsModal(lesson)}
+            onOpenCellPopover={(payload) => setActiveCellPopover(payload)}
+            onOpenStudentHistory={openStudentHistory}
+            onQuickCreateSetup={() => setActiveTab('students')}
           />
         )}
 
         {activeTab === 'lessons' && (
           <LessonsSection
             groups={groups}
-            groupsMap={groupsMap}
             students={students}
             lessons={lessons}
-            onAddLesson={(defaultGroupId) =>
-              setLessonModalState({ open: true, lesson: null, defaultGroupId })
-            }
-            onEditLesson={(lesson) =>
-              setLessonModalState({ open: true, lesson, defaultGroupId: '' })
-            }
-            onCancelLesson={(lesson) =>
-              setCancelLessonModal({ open: true, lesson })
-            }
+            attendance={attendance}
+            onOpenNewLesson={() => setLessonModal({ open: true, lesson: null })}
+            onEditLesson={(lesson) => setLessonModal({ open: true, lesson })}
+            onOpenLessonDetails={(lesson) => setLessonDetailsModal(lesson)}
+            onOpenCancelLesson={(lesson) => setCancelLessonModal(lesson)}
             onDeleteLesson={handleDeleteLesson}
-            onSetMark={handleSetAttendanceMark}
           />
         )}
 
         {activeTab === 'students' && (
           <StudentsSection
             groups={groups}
-            groupsMap={groupsMap}
             students={students}
             studentStatsMap={studentStatsMap}
-            onAddStudent={() =>
-              setStudentModalState({ open: true, student: null })
-            }
-            onEditStudent={(student) =>
-              setStudentModalState({ open: true, student })
-            }
+            onOpenGroupModal={() => setGroupModal(true)}
+            onDeleteGroup={handleDeleteGroup}
+            onOpenNewStudent={() => setStudentModal({ open: true, student: null })}
+            onEditStudent={(student) => setStudentModal({ open: true, student })}
             onDeleteStudent={handleDeleteStudent}
-            onOpenGroups={() => setGroupModalOpen(true)}
-            onOpenPayment={(studentId) =>
-              setPaymentModalState({ open: true, defaultStudentId: studentId })
+            onOpenPaymentForStudent={(studentId) =>
+              setPaymentModal({ open: true, preselectedStudentId: studentId })
             }
-            onOpenHistory={handleOpenStudentHistory}
+            onOpenStudentHistory={openStudentHistory}
           />
         )}
 
         {activeTab === 'payments' && (
           <PaymentsSection
-            payments={payments}
+            groups={groups}
             students={students}
-            groupsMap={groupsMap}
+            payments={payments}
             studentStatsMap={studentStatsMap}
-            onOpenPayment={(studentId = '') =>
-              setPaymentModalState({ open: true, defaultStudentId: studentId })
+            onOpenPaymentModal={(studentId = '') =>
+              setPaymentModal({ open: true, preselectedStudentId: studentId })
             }
             onDeletePayment={handleDeletePayment}
-            onOpenHistory={handleOpenStudentHistory}
+            onOpenStudentHistory={openStudentHistory}
           />
         )}
 
         {activeTab === 'history' && (
           <StudentHistorySection
             studioName={studioName}
+            groups={groups}
             students={students}
+            lessons={lessons}
+            attendance={attendance}
+            studentStatsMap={studentStatsMap}
             selectedStudentId={selectedHistoryStudentId}
             onSelectStudent={setSelectedHistoryStudentId}
-            groupsMap={groupsMap}
-            lessons={lessons}
-            studentStatsMap={studentStatsMap}
-            onOpenPayment={(studentId) =>
-              setPaymentModalState({ open: true, defaultStudentId: studentId })
+            onOpenPaymentForStudent={(studentId) =>
+              setPaymentModal({ open: true, preselectedStudentId: studentId })
             }
-            onNotify={showToast}
+            onOpenReportModal={(reportData) => setReportModal(reportData)}
+            onGoToStudents={() => setActiveTab('students')}
           />
         )}
       </main>
 
-      {/* НИЖНИЙ ТАБ-БАР ДЛЯ IPHONE 12 (С УЧЁТОМ HOME INDICATOR SAFE-AREA) */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-stone-200 px-1.5 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))] shadow-lg">
-        <div className="grid grid-cols-5 gap-1 max-w-md mx-auto">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`min-h-[46px] flex flex-col items-center justify-center py-1 px-0.5 rounded-xl active:scale-95 transition-all cursor-pointer ${
-                  isActive
-                    ? 'bg-amber-50 text-amber-700 font-bold'
-                    : 'text-stone-500 hover:text-stone-800'
-                }`}
-              >
-                <Icon
-                  className={`w-5 h-5 mb-0.5 ${
-                    isActive ? 'text-amber-600' : 'text-stone-400'
-                  }`}
-                />
-                <span className="text-[10px] leading-tight truncate max-w-full">
-                  {item.shortLabel}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
-
-      {/* ВСПЛЫВАЮЩЕЕ УВЕДОМЛЕНИЕ (TOAST) */}
+      {/* ВСПЛЫВАЮЩЕЕ УВЕДОМЛЕНИЕ */}
       {toastMessage && (
-        <div className="fixed bottom-[calc(4.8rem+env(safe-area-inset-bottom))] lg:bottom-6 right-3 left-3 sm:left-auto z-50 bg-stone-900 text-white px-4 py-3 rounded-2xl shadow-xl flex items-center gap-2.5 text-xs sm:text-sm font-medium border border-stone-700">
+        <div className="fixed bottom-24 sm:bottom-6 right-3 left-3 sm:left-auto z-50 bg-stone-900 text-white px-4 py-3 rounded-2xl shadow-xl flex items-center gap-2.5 text-xs sm:text-sm font-medium border border-stone-700">
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <span>{toastMessage}</span>
         </div>
       )}
 
+      {/* НИЖНЯЯ ШТОРКА ВЫБОРА ОТМЕТКИ ПОСЕЩАЕМОСТИ */}
+      {activeCellPopover && (
+        <div
+          className="fixed inset-0 z-50 bg-stone-900/45 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setActiveCellPopover(null)}
+        >
+          <div
+            className="bg-white rounded-t-3xl sm:rounded-3xl max-w-sm w-full p-5 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:p-6 shadow-2xl border border-stone-200 space-y-3.5 animate-sheet-up"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-10 h-1 rounded-full bg-stone-300 mx-auto sm:hidden" />
+            <div className="flex items-start justify-between gap-2 pb-2 border-b border-stone-100">
+              <div>
+                <p className="text-xs text-stone-500">
+                  {formatDateRu(activeCellPopover.lesson.date)} ·{' '}
+                  {activeCellPopover.lesson.topic || 'Занятие'}
+                </p>
+                <h3 className="text-base font-bold text-stone-900 mt-0.5">
+                  {activeCellPopover.student.lastName} {activeCellPopover.student.firstName}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveCellPopover(null)}
+                className="p-2 rounded-xl text-stone-400 hover:bg-stone-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              {Object.values(ATTENDANCE_STATUS).map((st) => {
+                const isSelected = activeCellPopover.currentStatus === st.code;
+                return (
+                  <button
+                    key={st.code}
+                    type="button"
+                    onClick={() => {
+                      handleSetAttendance(
+                        activeCellPopover.lesson.id,
+                        activeCellPopover.student.id,
+                        st.code
+                      );
+                      setActiveCellPopover(null);
+                    }}
+                    className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-2xl border flex items-center justify-between text-left transition ${
+                      isSelected
+                        ? 'border-stone-900 bg-stone-900 text-white'
+                        : 'border-stone-200 hover:bg-stone-50 text-stone-800'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <span
+                        className={`w-8 h-8 rounded-xl flex items-center justify-center font-bold text-sm border ${st.cellClass}`}
+                      >
+                        {st.symbol}
+                      </span>
+                      <div>
+                        <div className="text-sm font-semibold">{st.label}</div>
+                        <div
+                          className={`text-xs ${
+                            isSelected ? 'text-stone-300' : 'text-stone-500'
+                          }`}
+                        >
+                          {st.effect}
+                        </div>
+                      </div>
+                    </div>
+                    {isSelected && <Check className="w-4 h-4 text-amber-400 shrink-0" />}
+                  </button>
+                );
+              })}
+
+              {activeCellPopover.currentStatus && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleSetAttendance(
+                      activeCellPopover.lesson.id,
+                      activeCellPopover.student.id,
+                      null
+                    );
+                    setActiveCellPopover(null);
+                  }}
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-dashed border-stone-300 text-stone-500 hover:text-stone-800 hover:bg-stone-50 text-xs font-medium transition"
+                >
+                  Очистить отметку
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* МОДАЛЬНОЕ ОКНО: СОЗДАНИЕ / РЕДАКТИРОВАНИЕ ЗАНЯТИЯ */}
-      {lessonModalState.open && (
+      {lessonModal.open && (
         <LessonFormModal
           groups={groups}
-          initialLesson={lessonModalState.lesson}
-          defaultGroupId={lessonModalState.defaultGroupId}
-          onClose={() =>
-            setLessonModalState({ open: false, lesson: null, defaultGroupId: '' })
-          }
+          lesson={lessonModal.lesson}
+          onClose={() => setLessonModal({ open: false, lesson: null })}
           onSave={handleSaveLesson}
+          onGoToGroups={() => {
+            setLessonModal({ open: false, lesson: null });
+            setActiveTab('students');
+            setGroupModal(true);
+          }}
         />
       )}
 
-      {/* МОДАЛЬНОЕ ОКНО: ОТМЕНА ЗАНЯТИЯ ПРЕПОДАВАТЕЛЕМ И ПЕРЕНОС */}
-      {cancelLessonModal.open && cancelLessonModal.lesson && (
+      {/* МОДАЛЬНОЕ ОКНО: ДЕТАЛИ ЗАНЯТИЯ И ОТМЕТКИ ГРУППЫ */}
+      {lessonDetailsModal && (
+        <LessonDetailsModal
+          lesson={lessonDetailsModal}
+          group={groups.find((g) => g.id === lessonDetailsModal.groupId)}
+          students={students.filter((s) => s.groupId === lessonDetailsModal.groupId)}
+          attendance={attendance}
+          studentStatsMap={studentStatsMap}
+          onSetAttendance={handleSetAttendance}
+          onEdit={() => {
+            const target = lessonDetailsModal;
+            setLessonDetailsModal(null);
+            setLessonModal({ open: true, lesson: target });
+          }}
+          onOpenCancel={() => {
+            const target = lessonDetailsModal;
+            setLessonDetailsModal(null);
+            setCancelLessonModal(target);
+          }}
+          onDelete={() => handleDeleteLesson(lessonDetailsModal)}
+          onClose={() => setLessonDetailsModal(null)}
+        />
+      )}
+
+      {/* МОДАЛЬНОЕ ОКНО: ОТМЕНА ЗАНЯТИЯ ПРЕПОДАВАТЕЛЕМ */}
+      {cancelLessonModal && (
         <CancelLessonModal
-          lesson={cancelLessonModal.lesson}
-          groupName={groupsMap[cancelLessonModal.lesson.groupId]?.name || ''}
-          onClose={() => setCancelLessonModal({ open: false, lesson: null })}
-          onConfirm={handleConfirmCancelLesson}
+          lesson={cancelLessonModal}
+          group={groups.find((g) => g.id === cancelLessonModal.groupId)}
+          onClose={() => setCancelLessonModal(null)}
+          onConfirm={handleCancelLessonByTeacher}
         />
       )}
 
       {/* МОДАЛЬНОЕ ОКНО: ДОБАВЛЕНИЕ / РЕДАКТИРОВАНИЕ УЧЕНИКА */}
-      {studentModalState.open && (
+      {studentModal.open && (
         <StudentFormModal
           groups={groups}
-          initialStudent={studentModalState.student}
-          onClose={() => setStudentModalState({ open: false, student: null })}
+          student={studentModal.student}
+          onClose={() => setStudentModal({ open: false, student: null })}
           onSave={handleSaveStudent}
         />
       )}
 
-      {/* МОДАЛЬНОЕ ОКНО: УПРАВЛЕНИЕ ГРУППАМИ */}
-      {groupModalOpen && (
-        <GroupsManageModal
-          groups={groups}
-          students={students}
-          onClose={() => setGroupModalOpen(false)}
-          onAddGroup={(name, schedule) => {
-            const newGroup = { id: generateId('grp'), name, schedule };
-            setGroups((prev) => [...prev, newGroup]);
-            syncDoc('groups', newGroup.id, newGroup);
-            showToast('Группа добавлена');
-          }}
-          onDeleteGroup={(groupId) => {
-            const hasStudents = students.some((s) => s.groupId === groupId);
-            if (hasStudents) {
-              showToast('Сначала переведите учеников из этой группы');
-              return;
-            }
-            setGroups((prev) => prev.filter((g) => g.id !== groupId));
-            removeDoc('groups', groupId);
-            showToast('Группа удалена');
+      {/* МОДАЛЬНОЕ ОКНО: ДОБАВЛЕНИЕ ГРУППЫ */}
+      {groupModal && (
+        <GroupFormModal
+          onClose={() => setGroupModal(false)}
+          onSave={(name, desc) => {
+            handleAddGroup(name, desc);
+            setGroupModal(false);
           }}
         />
       )}
 
       {/* МОДАЛЬНОЕ ОКНО: ОФОРМЛЕНИЕ ОПЛАТЫ / АБОНЕМЕНТА */}
-      {paymentModalState.open && (
+      {paymentModal.open && (
         <PaymentFormModal
           students={students}
-          groupsMap={groupsMap}
-          defaultStudentId={paymentModalState.defaultStudentId}
-          onClose={() =>
-            setPaymentModalState({ open: false, defaultStudentId: '' })
-          }
+          groups={groups}
+          preselectedStudentId={paymentModal.preselectedStudentId}
+          onClose={() => setPaymentModal({ open: false, preselectedStudentId: '' })}
           onSave={handleAddPayment}
         />
       )}
 
-      {/* МОДАЛЬНОЕ ОКНО: РЕЗЕРВНОЕ КОПИРОВАНИЕ И ХРАНЕНИЕ ДАННЫХ */}
-      {backupModalOpen && (
-        <BackupDataModal
-          studioName={studioName}
-          groups={groups}
-          students={students}
-          lessons={lessons}
-          payments={payments}
-          onClose={() => setBackupModalOpen(false)}
-          onRestore={handleRestoreBackup}
+      {/* МОДАЛЬНОЕ ОКНО: РЕЗЕРВНАЯ КОПИЯ И СОХРАНЕНИЕ ДАННЫХ */}
+      {backupModal && (
+        <BackupModal
+          counts={{
+            groups: groups.length,
+            students: students.length,
+            lessons: lessons.length,
+            payments: payments.length,
+          }}
+          onExport={handleExportBackup}
+          onImport={handleImportBackup}
+          onReset={handleResetAllData}
+          onClose={() => setBackupModal(false)}
+        />
+      )}
+
+      {/* МОДАЛЬНОЕ ОКНО: ПРЕДПРОСМОТР И СКАЧИВАНИЕ JPG-ОТЧЁТА */}
+      {reportModal && (
+        <ReportPreviewModal
+          report={reportModal}
+          onClose={() => setReportModal(null)}
           onNotify={showToast}
         />
       )}
 
-      {/* МОДАЛЬНОЕ ОКНО ПОДТВЕРЖДЕНИЯ УДАЛЕНИЯ (BOTTOM SHEET НА IPHONE) */}
+      {/* МОДАЛЬНОЕ ОКНО ПОДТВЕРЖДЕНИЯ */}
       {confirmDialog.open && (
-        <div className="fixed inset-0 z-50 bg-stone-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-6 shadow-2xl border border-stone-200 space-y-4 animate-sheet-up">
+        <div className="fixed inset-0 z-50 bg-stone-900/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:p-6 shadow-2xl border border-stone-200 space-y-4 animate-sheet-up">
             <div className="w-10 h-1 rounded-full bg-stone-300 mx-auto sm:hidden" />
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
                 <AlertCircle className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-base sm:text-lg font-bold text-stone-900">
-                  {confirmDialog.title}
-                </h3>
-                <p className="text-xs sm:text-sm text-stone-600 mt-1">
-                  {confirmDialog.description}
-                </p>
+                <h3 className="text-base font-bold text-stone-900">{confirmDialog.title}</h3>
+                <p className="text-sm text-stone-600 mt-1">{confirmDialog.description}</p>
               </div>
             </div>
-            <div className="grid grid-cols-2 sm:flex sm:justify-end gap-2 pt-2">
+            <div className="flex gap-2.5 pt-2">
               <button
                 type="button"
                 onClick={() =>
-                  setConfirmDialog({
-                    open: false,
-                    title: '',
-                    description: '',
-                    onConfirm: null,
-                  })
+                  setConfirmDialog({ open: false, title: '', description: '', onConfirm: null })
                 }
-                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-sm font-semibold cursor-pointer"
+                className="flex-1 min-h-[46px] px-4 py-2.5 rounded-xl border border-stone-300 text-stone-700 font-semibold text-sm hover:bg-stone-50"
               >
                 Отмена
               </button>
               <button
                 type="button"
-                onClick={() => confirmDialog.onConfirm && confirmDialog.onConfirm()}
-                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold cursor-pointer"
+                onClick={confirmDialog.onConfirm}
+                className="flex-1 min-h-[46px] px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-sm"
               >
                 Удалить
               </button>
@@ -1101,783 +1065,577 @@ export default function App() {
   );
 }
 
-// ============================================================================
-// 1. ГЛАВНЫЙ ЭКРАН — ТАБЛИЧНЫЙ ЖУРНАЛ ПОСЕЩАЕМОСТИ (АДАПТИРОВАН ПОД IPHONE 12)
-// ============================================================================
-
+/* ============================================================================
+   1. ГЛАВНЫЙ ЭКРАН — ТАБЛИЧНЫЙ ЖУРНАЛ ПОСЕЩАЕМОСТИ
+   ============================================================================ */
 function AttendanceJournalSection({
   groups,
-  groupsMap,
   students,
   lessons,
+  attendance,
   studentStatsMap,
-  onSetMark,
-  onAddLesson,
-  onEditLesson,
-  onCancelLesson,
+  onOpenNewLesson,
+  onOpenLessonDetails,
+  onOpenCellPopover,
   onOpenStudentHistory,
-  onOpenPayment,
-  onOpenGroups,
-  onAddStudent,
+  onQuickCreateSetup,
 }) {
   const [selectedGroupId, setSelectedGroupId] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
-  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
-  const [activeCellPopover, setActiveCellPopover] = useState(null);
-
-  const activeFiltersCount =
-    (searchQuery.trim() ? 1 : 0) + (dateFrom ? 1 : 0) + (dateTo ? 1 : 0);
+  const [showFilters, setShowFilters] = useState(false);
 
   const filteredStudents = useMemo(() => {
     return students
+      .filter((st) => (selectedGroupId === 'all' ? true : st.groupId === selectedGroupId))
       .filter((st) => {
-        if (selectedGroupId !== 'all' && st.groupId !== selectedGroupId) {
-          return false;
-        }
-        if (searchQuery.trim()) {
-          const full = `${st.lastName} ${st.firstName}`.toLowerCase();
-          if (!full.includes(searchQuery.trim().toLowerCase())) return false;
-        }
-        return true;
+        if (!searchQuery.trim()) return true;
+        const q = searchQuery.toLowerCase();
+        return (
+          `${st.lastName} ${st.firstName}`.toLowerCase().includes(q) ||
+          (st.parentName || '').toLowerCase().includes(q)
+        );
       })
-      .sort((a, b) => a.lastName.localeCompare(b.lastName, 'ru'));
+      .sort((a, b) =>
+        `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`, 'ru')
+      );
   }, [students, selectedGroupId, searchQuery]);
 
   const filteredLessons = useMemo(() => {
     return lessons
-      .filter((les) => {
-        if (selectedGroupId !== 'all' && les.groupId !== selectedGroupId) {
-          return false;
-        }
-        if (dateFrom && les.date < dateFrom) return false;
-        if (dateTo && les.date > dateTo) return false;
-        return true;
-      })
-      .sort((a, b) => a.date.localeCompare(b.date));
+      .filter((l) => (selectedGroupId === 'all' ? true : l.groupId === selectedGroupId))
+      .filter((l) => (dateFrom ? l.date >= dateFrom : true))
+      .filter((l) => (dateTo ? l.date <= dateTo : true))
+      .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
   }, [lessons, selectedGroupId, dateFrom, dateTo]);
 
+  const groupMap = useMemo(() => {
+    const m = {};
+    groups.forEach((g) => {
+      m[g.id] = g;
+    });
+    return m;
+  }, [groups]);
+
+  if (groups.length === 0 || students.length === 0) {
+    return (
+      <div className="bg-white rounded-3xl border border-stone-200 p-6 sm:p-10 text-center max-w-lg mx-auto mt-4 shadow-2xs space-y-4">
+        <div className="w-14 h-14 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center mx-auto">
+          <Palette className="w-7 h-7" />
+        </div>
+        <h2 className="text-lg sm:text-xl font-bold text-stone-900">Журнал готов к работе</h2>
+        <p className="text-sm text-stone-600">
+          Создайте учебные группы, добавьте учеников и начинайте отмечать посещаемость и абонементы.
+          Все изменения сохраняются автоматически.
+        </p>
+        <div className="flex flex-col gap-2.5 pt-2">
+          <button
+            type="button"
+            onClick={onQuickCreateSetup}
+            className="w-full min-h-[48px] px-4 py-3 rounded-2xl bg-stone-900 text-white font-semibold text-sm hover:bg-stone-800 transition"
+          >
+            1. Создать группы и учеников
+          </button>
+          <button
+            type="button"
+            onClick={onOpenNewLesson}
+            className="w-full min-h-[48px] px-4 py-3 rounded-2xl bg-amber-600 text-white font-semibold text-sm hover:bg-amber-700 transition"
+          >
+            2. Добавить дату занятия
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-2.5 sm:space-y-4">
-      {/* Компактная панель выбора группы и сворачиваемых фильтров для iPhone 12 */}
-      <div className="bg-white rounded-2xl sm:rounded-3xl p-3 sm:p-5 border border-stone-200/80 shadow-2xs space-y-2.5">
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-          <button
-            type="button"
-            onClick={() => setSelectedGroupId('all')}
-            className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
-              selectedGroupId === 'all'
-                ? 'bg-stone-900 text-white'
-                : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
-            }`}
-          >
-            Все ({students.length})
-          </button>
-          {groups.map((grp) => {
-            const count = students.filter((s) => s.groupId === grp.id).length;
-            const isSelected = selectedGroupId === grp.id;
-            return (
-              <button
-                key={grp.id}
-                type="button"
-                onClick={() => setSelectedGroupId(grp.id)}
-                className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
-                  isSelected
-                    ? 'bg-amber-600 text-white shadow-2xs'
-                    : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
-                }`}
-              >
-                {grp.name} ({count})
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Кнопки управления на смартфоне: «+ Дата» и «Фильтры» */}
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() =>
-              onAddLesson(
-                selectedGroupId !== 'all' ? selectedGroupId : groups[0]?.id || ''
-              )
-            }
-            className="flex-1 sm:flex-initial min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 active:scale-98 text-amber-900 border border-amber-200 text-xs sm:text-sm font-bold transition-all cursor-pointer"
-          >
-            <Plus className="w-4 h-4 text-amber-600 shrink-0" />
-            <span>Добавить дату занятия</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setMobileFiltersOpen((v) => !v)}
-            className={`sm:hidden min-h-[40px] px-3 py-2 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 ${
-              mobileFiltersOpen || activeFiltersCount > 0
-                ? 'bg-stone-900 text-white border-stone-900'
-                : 'bg-stone-100 text-stone-700 border-stone-200'
-            }`}
-          >
-            <Filter className="w-3.5 h-3.5" />
-            <span>Фильтры</span>
-            {activeFiltersCount > 0 && (
-              <span className="w-4 h-4 rounded-full bg-amber-500 text-white text-[10px] font-black flex items-center justify-center">
-                {activeFiltersCount}
-              </span>
-            )}
-          </button>
-        </div>
-
-        {/* Поиск по ученику и фильтр по периоду (на iPhone раскрывается по кнопке «Фильтры») */}
-        <div
-          className={`${
-            mobileFiltersOpen ? 'grid' : 'hidden'
-          } sm:grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-2 border-t border-stone-100`}
+    <div className="space-y-3">
+      {/* Фильтр групп */}
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+        <button
+          type="button"
+          onClick={() => setSelectedGroupId('all')}
+          className={`min-h-[38px] px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-semibold whitespace-nowrap transition ${
+            selectedGroupId === 'all'
+              ? 'bg-stone-900 text-white'
+              : 'bg-white text-stone-700 border border-stone-200 hover:bg-stone-50'
+          }`}
         >
-          <div className="relative sm:col-span-2">
+          Все ({students.length})
+        </button>
+        {groups.map((grp) => {
+          const count = students.filter((s) => s.groupId === grp.id).length;
+          return (
+            <button
+              key={grp.id}
+              type="button"
+              onClick={() => setSelectedGroupId(grp.id)}
+              className={`min-h-[38px] px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-semibold whitespace-nowrap transition ${
+                selectedGroupId === grp.id
+                  ? 'bg-stone-900 text-white'
+                  : 'bg-white text-stone-700 border border-stone-200 hover:bg-stone-50'
+              }`}
+            >
+              {grp.name} ({count})
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Панель действий и фильтров */}
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={onOpenNewLesson}
+          className="flex-1 sm:flex-none min-h-[44px] px-4 py-2 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white font-semibold text-sm flex items-center justify-center gap-1.5 shadow-2xs transition"
+        >
+          <Plus className="w-4 h-4" />
+          <span>Добавить дату занятия</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setShowFilters((v) => !v)}
+          className={`min-h-[44px] px-3.5 py-2 rounded-2xl border text-sm font-semibold flex items-center gap-1.5 transition ${
+            showFilters || searchQuery || dateFrom || dateTo
+              ? 'bg-stone-900 text-white border-stone-900'
+              : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-50'
+          }`}
+        >
+          <SlidersHorizontal className="w-4 h-4" />
+          <span>Фильтры</span>
+        </button>
+      </div>
+
+      {showFilters && (
+        <div className="bg-white p-3.5 rounded-2xl border border-stone-200 grid grid-cols-1 sm:grid-cols-3 gap-2.5 shadow-2xs">
+          <div className="relative">
             <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Поиск ученика..."
-              className="w-full min-h-[42px] pl-9 pr-3 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm focus:outline-none focus:border-amber-400"
+              className="w-full min-h-[42px] pl-9 pr-3 py-2 rounded-xl border border-stone-200 bg-stone-50 text-sm focus:outline-none focus:border-amber-500"
             />
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold text-stone-500 w-6 shrink-0">
-              С:
-            </span>
-            <input
-              type="date"
-              value={dateFrom}
-              onChange={(e) => setDateFrom(e.target.value)}
-              className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm"
-            />
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold text-stone-500 w-6 shrink-0">
-              По:
-            </span>
+          <input
+            type="date"
+            value={dateFrom}
+            onChange={(e) => setDateFrom(e.target.value)}
+            className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-stone-200 bg-stone-50 text-sm"
+            title="Дата с"
+          />
+          <div className="flex gap-2">
             <input
               type="date"
               value={dateTo}
               onChange={(e) => setDateTo(e.target.value)}
-              className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm"
+              className="flex-1 min-h-[42px] px-3 py-2 rounded-xl border border-stone-200 bg-stone-50 text-sm"
+              title="Дата по"
             />
-            {activeFiltersCount > 0 && (
+            {(searchQuery || dateFrom || dateTo) && (
               <button
                 type="button"
                 onClick={() => {
+                  setSearchQuery('');
                   setDateFrom('');
                   setDateTo('');
-                  setSearchQuery('');
                 }}
-                className="min-w-[42px] min-h-[42px] rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-600 flex items-center justify-center cursor-pointer shrink-0"
-                title="Сбросить фильтры"
+                className="px-3 rounded-xl bg-stone-100 text-stone-600 text-xs font-semibold"
               >
-                <RotateCcw className="w-4 h-4" />
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Компактная легенда обозначений посещаемости в одну строку на смартфоне */}
-      <div className="bg-white rounded-2xl px-3 py-2 border border-stone-200/80 flex items-center justify-between sm:justify-start gap-2 sm:gap-5 overflow-x-auto no-scrollbar text-xs">
-        {Object.values(MARKS_CONFIG).map((m) => (
-          <div key={m.key} className="flex items-center gap-1.5 shrink-0">
-            <span
-              className={`w-6 h-6 rounded-lg border font-extrabold inline-flex items-center justify-center text-xs ${m.badgeBg}`}
-            >
-              {m.symbol}
-            </span>
-            <span className="font-semibold text-stone-800">{m.short}</span>
-            <span className="text-stone-500 hidden md:inline">
-              — {m.consequence}
-            </span>
-          </div>
-        ))}
-      </div>
-
-      {/* КЛАССНЫЙ ЖУРНАЛ В ВИДЕ ТАБЛИЦЫ (ОПТИМИЗИРОВАН ПОД ШИРИНУ 390PX IPHONE 12) */}
-      <div className="bg-white rounded-2xl sm:rounded-3xl border border-stone-200/90 shadow-2xs overflow-hidden">
-        {students.length === 0 ? (
-          <div className="p-6 sm:p-12 text-center space-y-4">
-            <div className="w-14 h-14 rounded-3xl bg-amber-100 text-amber-700 flex items-center justify-center mx-auto">
-              <Palette className="w-7 h-7" />
-            </div>
-            <div className="max-w-md mx-auto space-y-1.5">
-              <h3 className="text-lg font-extrabold text-stone-900">
-                Журнал готов к работе
-              </h3>
-              <p className="text-xs sm:text-sm text-stone-500">
-                Создайте учебные группы, добавьте своих учеников и начинайте
-                отмечать посещаемость и абонементы. Все изменения сохраняются
-                автоматически.
-              </p>
-            </div>
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={onOpenGroups}
-                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 text-sm font-bold cursor-pointer"
-              >
-                1. Создать группы
-              </button>
-              <button
-                type="button"
-                onClick={onAddStudent}
-                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>2. Добавить ученика</span>
-              </button>
-            </div>
-          </div>
-        ) : filteredStudents.length === 0 ? (
-          <div className="p-10 text-center text-stone-500 text-sm">
-            Ученики по выбранным фильтрам не найдены.
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left">
-              <thead>
-                <tr className="bg-stone-100/90 border-b border-stone-200 text-xs font-bold text-stone-600">
-                  <th className="sticky left-0 z-20 bg-stone-100 px-2.5 sm:px-3.5 py-2.5 w-[138px] min-w-[138px] max-w-[138px] sm:w-auto sm:min-w-[205px] sm:max-w-none border-r border-stone-200">
-                    Ученик
-                  </th>
-
-                  {filteredLessons.map((les) => {
-                    const isCancelled = les.status === 'cancelled';
-                    return (
-                      <th
-                        key={les.id}
-                        className={`px-1.5 py-2 text-center min-w-[66px] sm:min-w-[86px] border-r border-stone-200/80 align-top ${
-                          isCancelled ? 'bg-slate-200/70' : ''
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => onEditLesson(les)}
-                          className="w-full flex flex-col items-center group cursor-pointer"
-                          title={`${formatDateFull(les.date)} · ${
-                            groupsMap[les.groupId]?.name || ''
-                          }\nТема: ${les.topic}`}
-                        >
-                          <span
-                            className={`text-xs sm:text-sm font-extrabold ${
-                              isCancelled
-                                ? 'text-slate-600 line-through'
-                                : 'text-stone-900 group-hover:text-amber-700'
-                            }`}
-                          >
-                            {formatDateShort(les.date)}
-                          </span>
-                          <span className="text-[10px] font-medium text-stone-500 line-clamp-1 max-w-[60px] sm:max-w-[78px] mt-0.5">
-                            {isCancelled ? 'Отмена' : les.topic}
-                          </span>
-                        </button>
-                        {!isCancelled && (
-                          <button
-                            type="button"
-                            onClick={() => onCancelLesson(les)}
-                            className="mt-0.5 text-[10px] text-stone-400 hover:text-rose-600 underline cursor-pointer"
-                            title="Отменить занятие преподавателем (О)"
-                          >
-                            отмена
-                          </button>
-                        )}
-                      </th>
-                    );
-                  })}
-
-                  <th className="px-2.5 py-2.5 text-center min-w-[74px] bg-stone-100/90 border-r border-stone-200">
-                    Опл.
-                  </th>
-                  <th className="px-2.5 py-2.5 text-center min-w-[78px] bg-stone-100/90 border-r border-stone-200">
-                    Ост.
-                  </th>
-                  <th className="px-2.5 py-2.5 text-center min-w-[96px] bg-stone-100/90">
-                    Посл. опл.
-                  </th>
-                </tr>
-              </thead>
-
-              <tbody className="divide-y divide-stone-200/80 text-sm">
-                {filteredStudents.map((st) => {
-                  const stats = studentStatsMap[st.id] || {
-                    totalPaid: 0,
-                    balance: 0,
-                    lastPaymentDate: null,
-                  };
-                  const lowBalance = stats.balance <= 1;
-
-                  return (
-                    <tr
-                      key={st.id}
-                      className="hover:bg-amber-50/30 transition-colors"
-                    >
-                      {/* Компактная закреплённая колонка для iPhone 12: ФИО + мгновенный бейдж остатка */}
-                      <td className="sticky left-0 z-10 bg-white px-2.5 sm:px-3.5 py-2 w-[138px] min-w-[138px] max-w-[138px] sm:w-auto sm:min-w-[205px] sm:max-w-none border-r border-stone-200">
-                        <div className="flex flex-col gap-1">
-                          <button
-                            type="button"
-                            onClick={() => onOpenStudentHistory(st.id)}
-                            className="text-left group cursor-pointer block w-full"
-                          >
-                            <div className="text-[13px] sm:text-sm font-bold text-stone-900 group-hover:text-amber-700 leading-tight truncate">
-                              {st.lastName}
-                            </div>
-                            <div className="text-xs text-stone-600 leading-tight truncate">
-                              {st.firstName}
-                            </div>
-                          </button>
-
-                          <div className="flex items-center gap-1 flex-wrap">
-                            <button
-                              type="button"
-                              onClick={() => onOpenPayment(st.id)}
-                              className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold border cursor-pointer ${
-                                lowBalance
-                                  ? 'bg-rose-50 text-rose-700 border-rose-200'
-                                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                              }`}
-                              title="Остаток занятий (нажмите для пополнения)"
-                            >
-                              ост: {stats.balance}
-                            </button>
-                            {selectedGroupId === 'all' &&
-                              groupsMap[st.groupId]?.name && (
-                                <span className="text-[10px] text-stone-400 truncate max-w-[70px] sm:max-w-[115px]">
-                                  {groupsMap[st.groupId].name}
-                                </span>
-                              )}
-                          </div>
-                        </div>
-                      </td>
-
-                      {filteredLessons.map((les) => {
-                        const isForeignGroup = les.groupId !== st.groupId;
-                        const markKey = les.attendance?.[st.id] || null;
-                        const markCfg = markKey ? MARKS_CONFIG[markKey] : null;
-
-                        if (isForeignGroup) {
-                          return (
-                            <td
-                              key={les.id}
-                              className="px-1 py-1.5 text-center border-r border-stone-100 bg-stone-50/60 text-stone-300 select-none"
-                            >
-                              ·
-                            </td>
-                          );
-                        }
-
-                        return (
-                          <td
-                            key={les.id}
-                            className="px-1 py-1.5 text-center border-r border-stone-100"
-                          >
-                            {/* Кнопка отметки 44x44px — стандарт iOS для комфортного нажатия пальцем */}
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setActiveCellPopover({
-                                  lessonId: les.id,
-                                  studentId: st.id,
-                                  studentName: `${st.lastName} ${st.firstName}`,
-                                  date: les.date,
-                                  topic: les.topic,
-                                  currentMark: markKey,
-                                })
-                              }
-                              className={`w-11 h-11 rounded-xl border text-base font-extrabold inline-flex items-center justify-center active:scale-95 transition-all cursor-pointer ${
-                                markCfg
-                                  ? markCfg.cellBg
-                                  : 'bg-stone-50 hover:bg-amber-50 text-stone-300 hover:text-amber-600 border-dashed border-stone-200'
-                              }`}
-                              title={
-                                markCfg
-                                  ? `${markCfg.label} (${markCfg.consequence})`
-                                  : 'Нажмите, чтобы поставить отметку'
-                              }
-                            >
-                              {markCfg ? markCfg.symbol : '+'}
-                            </button>
-                          </td>
-                        );
-                      })}
-
-                      <td className="px-2.5 py-2 text-center font-bold text-stone-700 border-r border-stone-100 text-xs sm:text-sm">
-                        {stats.totalPaid}
-                      </td>
-
-                      <td className="px-2.5 py-2 text-center border-r border-stone-100">
-                        <button
-                          type="button"
-                          onClick={() => onOpenPayment(st.id)}
-                          className={`min-h-[34px] px-2.5 py-1 rounded-xl text-xs sm:text-sm font-extrabold border cursor-pointer ${
-                            lowBalance
-                              ? 'bg-rose-100 text-rose-800 border-rose-300'
-                              : 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                          }`}
-                          title="Нажмите, чтобы пополнить абонемент"
-                        >
-                          {stats.balance}
-                        </button>
-                      </td>
-
-                      <td className="px-2.5 py-2 text-center text-xs font-medium text-stone-500">
-                        {formatDateFull(stats.lastPaymentDate)}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      {/* НИЖНЯЯ ШТОРКА (BOTTOM SHEET) ВЫБОРА ОТМЕТКИ ПОСЕЩАЕМОСТИ ДЛЯ IPHONE 12 */}
-      {activeCellPopover && (
-        <div
-          className="fixed inset-0 z-50 bg-stone-900/45 backdrop-blur-2xs flex items-end sm:items-center justify-center p-0 sm:p-4"
-          onClick={() => setActiveCellPopover(null)}
-        >
-          <div
-            className="bg-white rounded-t-3xl sm:rounded-3xl max-w-sm w-full p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl border border-stone-200 space-y-3.5 animate-sheet-up"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="w-10 h-1 rounded-full bg-stone-300 mx-auto sm:hidden" />
-            <div className="flex items-start justify-between gap-2 pb-2 border-b border-stone-100">
-              <div className="min-w-0">
-                <div className="text-xs font-bold text-amber-700 truncate">
-                  {formatDateFull(activeCellPopover.date)} · {activeCellPopover.topic}
-                </div>
-                <h3 className="text-base font-extrabold text-stone-900 mt-0.5 truncate">
-                  {activeCellPopover.studentName}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveCellPopover(null)}
-                className="w-9 h-9 rounded-xl hover:bg-stone-100 text-stone-500 flex items-center justify-center cursor-pointer shrink-0"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 gap-2">
-              {Object.values(MARKS_CONFIG).map((m) => {
-                const isSelected = activeCellPopover.currentMark === m.key;
-                return (
-                  <button
-                    key={m.key}
-                    type="button"
-                    onClick={() => {
-                      onSetMark(
-                        activeCellPopover.lessonId,
-                        activeCellPopover.studentId,
-                        m.key
-                      );
-                      setActiveCellPopover(null);
-                    }}
-                    className={`min-h-[52px] flex items-center justify-between p-3 rounded-2xl border text-left active:scale-99 transition-all cursor-pointer ${
-                      isSelected
-                        ? 'ring-2 ring-amber-500 border-amber-400 bg-amber-50/40'
-                        : 'border-stone-200 hover:bg-stone-50'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <span
-                        className={`w-10 h-10 rounded-xl border text-base font-extrabold flex items-center justify-center shrink-0 ${m.badgeBg}`}
-                      >
-                        {m.symbol}
-                      </span>
-                      <div>
-                        <div className="text-sm font-bold text-stone-900">
-                          {m.label}
-                        </div>
-                        <div className="text-xs text-stone-500">
-                          {m.consequence}
-                        </div>
-                      </div>
-                    </div>
-                    {isSelected && (
-                      <Check className="w-5 h-5 text-amber-600 shrink-0" />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
-            {activeCellPopover.currentMark && (
-              <button
-                type="button"
-                onClick={() => {
-                  onSetMark(
-                    activeCellPopover.lessonId,
-                    activeCellPopover.studentId,
-                    null
-                  );
-                  setActiveCellPopover(null);
-                }}
-                className="w-full min-h-[44px] py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-600 text-xs font-bold cursor-pointer"
-              >
-                Очистить отметку
+                Сброс
               </button>
             )}
           </div>
         </div>
       )}
+
+      {/* Легенда обозначений */}
+      <div className="grid grid-cols-4 gap-1.5 bg-white p-2 rounded-2xl border border-stone-200/80 text-[11px] sm:text-xs">
+        {Object.values(ATTENDANCE_STATUS).map((st) => (
+          <div key={st.code} className="flex items-center justify-center gap-1.5 py-0.5">
+            <span
+              className={`w-5 h-5 rounded-md flex items-center justify-center font-bold text-xs border ${st.cellClass}`}
+            >
+              {st.symbol}
+            </span>
+            <span className="font-medium text-stone-700 truncate">{st.shortLabel}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* ТАБЛИЦА ПОСЕЩАЕМОСТИ */}
+      <div className="bg-white rounded-2xl border border-stone-200 shadow-2xs overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-left">
+            <thead>
+              <tr className="bg-stone-50 border-b border-stone-200 text-xs text-stone-600">
+                <th className="sticky left-0 z-20 bg-stone-50 min-w-[138px] max-w-[138px] sm:min-w-[210px] sm:max-w-[210px] px-2.5 sm:px-3.5 py-2.5 font-bold text-stone-800 border-r border-stone-200">
+                  Ученик / Остаток
+                </th>
+
+                {filteredLessons.map((lesson) => {
+                  const grp = groupMap[lesson.groupId];
+                  const isCancelled = lesson.status === 'cancelled';
+                  return (
+                    <th
+                      key={lesson.id}
+                      className="min-w-[56px] sm:min-w-[68px] px-1 py-2 text-center border-r border-stone-100 align-top"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onOpenLessonDetails(lesson)}
+                        className={`w-full rounded-xl p-1 transition flex flex-col items-center ${
+                          isCancelled
+                            ? 'bg-slate-100 text-slate-500'
+                            : 'hover:bg-amber-50 text-stone-800'
+                        }`}
+                        title={`${formatDateRu(lesson.date)} — ${lesson.topic || 'Без темы'}`}
+                      >
+                        <span className="font-bold text-xs">{formatShortDateRu(lesson.date)}</span>
+                        {selectedGroupId === 'all' && grp && (
+                          <span className="text-[10px] text-stone-500 truncate max-w-[52px]">
+                            {grp.name}
+                          </span>
+                        )}
+                        {isCancelled ? (
+                          <span className="text-[9px] font-bold text-slate-500 uppercase">Отм.</span>
+                        ) : (
+                          <span className="text-[10px] text-amber-700 truncate max-w-[52px]">
+                            {lesson.topic || 'Тема'}
+                          </span>
+                        )}
+                      </button>
+                    </th>
+                  );
+                })}
+
+                <th className="min-w-[64px] px-2 py-2.5 text-center font-semibold border-r border-stone-100">
+                  Опл.
+                </th>
+                <th className="min-w-[64px] px-2 py-2.5 text-center font-semibold border-r border-stone-100">
+                  Остаток
+                </th>
+                <th className="min-w-[92px] px-2.5 py-2.5 text-center font-semibold">
+                  Посл. оплата
+                </th>
+              </tr>
+            </thead>
+
+            <tbody className="divide-y divide-stone-100 text-sm">
+              {filteredStudents.map((st) => {
+                const stats = studentStatsMap[st.id] || {
+                  paidLessons: 0,
+                  remainingLessons: 0,
+                  lastPaymentDate: null,
+                };
+                const grp = groupMap[st.groupId];
+                const rem = stats.remainingLessons;
+                const remBadgeColor =
+                  rem <= 0
+                    ? 'bg-rose-100 text-rose-800 border-rose-200'
+                    : rem <= 2
+                    ? 'bg-amber-100 text-amber-800 border-amber-200'
+                    : 'bg-emerald-100 text-emerald-800 border-emerald-200';
+
+                return (
+                  <tr key={st.id} className="hover:bg-stone-50/70">
+                    {/* Закреплённый столбец с именем и остатком */}
+                    <td className="sticky left-0 z-10 bg-white min-w-[138px] max-w-[138px] sm:min-w-[210px] sm:max-w-[210px] px-2.5 sm:px-3.5 py-2 border-r border-stone-200">
+                      <button
+                        type="button"
+                        onClick={() => onOpenStudentHistory(st.id)}
+                        className="text-left w-full group"
+                      >
+                        <div className="font-semibold text-xs sm:text-sm text-stone-900 group-hover:text-amber-700 truncate">
+                          {st.lastName} {st.firstName}
+                        </div>
+                        <div className="flex items-center gap-1 mt-1 flex-wrap">
+                          {grp && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-stone-100 text-stone-600 truncate max-w-[64px]">
+                              {grp.name}
+                            </span>
+                          )}
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md border ${remBadgeColor}`}
+                          >
+                            ост: {rem}
+                          </span>
+                        </div>
+                      </button>
+                    </td>
+
+                    {/* Ячейки посещаемости по датам */}
+                    {filteredLessons.map((lesson) => {
+                      const belongsToGroup = lesson.groupId === st.groupId;
+                      const statusCode = attendance[`${lesson.id}_${st.id}`];
+                      const statusInfo = statusCode ? ATTENDANCE_STATUS[statusCode] : null;
+
+                      if (!belongsToGroup) {
+                        return (
+                          <td
+                            key={lesson.id}
+                            className="p-1 text-center border-r border-stone-100 bg-stone-50/50"
+                          >
+                            <span className="text-stone-300 text-xs">—</span>
+                          </td>
+                        );
+                      }
+
+                      return (
+                        <td key={lesson.id} className="p-1 text-center border-r border-stone-100">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenCellPopover({
+                                lesson,
+                                student: st,
+                                currentStatus: statusCode || null,
+                              })
+                            }
+                            className={`w-11 h-11 rounded-xl mx-auto flex items-center justify-center font-bold text-base border transition active:scale-95 ${
+                              statusInfo
+                                ? statusInfo.cellClass
+                                : 'bg-stone-50 hover:bg-amber-50 border-stone-200 text-stone-300'
+                            }`}
+                          >
+                            {statusInfo ? statusInfo.symbol : '·'}
+                          </button>
+                        </td>
+                      );
+                    })}
+
+                    <td className="px-2 py-2 text-center font-semibold text-stone-700 border-r border-stone-100">
+                      {stats.paidLessons}
+                    </td>
+                    <td className="px-2 py-2 text-center border-r border-stone-100">
+                      <span
+                        className={`inline-block px-2 py-0.5 rounded-lg text-xs font-bold border ${remBadgeColor}`}
+                      >
+                        {rem}
+                      </span>
+                    </td>
+                    <td className="px-2.5 py-2 text-center text-xs text-stone-600 whitespace-nowrap">
+                      {formatDateRu(stats.lastPaymentDate)}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        {filteredLessons.length === 0 && (
+          <div className="p-6 text-center text-sm text-stone-500">
+            Для выбранного фильтра пока нет дат занятий. Нажмите «+ Добавить дату занятия».
+          </div>
+        )}
+      </div>
     </div>
   );
 }
 
-// ============================================================================
-// 2. РАЗДЕЛ «ЗАНЯТИЯ И ТЕМЫ»
-// ============================================================================
-
+/* ============================================================================
+   2. РАЗДЕЛ «ЗАНЯТИЯ И ТЕМЫ»
+   ============================================================================ */
 function LessonsSection({
   groups,
-  groupsMap,
   students,
   lessons,
-  onAddLesson,
+  attendance,
+  onOpenNewLesson,
   onEditLesson,
-  onCancelLesson,
+  onOpenLessonDetails,
+  onOpenCancelLesson,
   onDeleteLesson,
-  onSetMark,
 }) {
   const [groupFilter, setGroupFilter] = useState('all');
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [expandedLessonId, setExpandedLessonId] = useState(null);
 
-  const filteredLessons = useMemo(() => {
+  const groupMap = useMemo(() => {
+    const m = {};
+    groups.forEach((g) => {
+      m[g.id] = g;
+    });
+    return m;
+  }, [groups]);
+
+  const sortedLessons = useMemo(() => {
     return lessons
-      .filter((les) => {
-        if (groupFilter !== 'all' && les.groupId !== groupFilter) return false;
-        if (statusFilter !== 'all' && les.status !== statusFilter) return false;
-        return true;
-      })
-      .sort((a, b) => b.date.localeCompare(a.date));
-  }, [lessons, groupFilter, statusFilter]);
+      .filter((l) => (groupFilter === 'all' ? true : l.groupId === groupFilter))
+      .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  }, [lessons, groupFilter]);
 
   return (
-    <div className="space-y-3 sm:space-y-4">
-      <div className="bg-white rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 border border-stone-200/80 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
-          <select
-            value={groupFilter}
-            onChange={(e) => setGroupFilter(e.target.value)}
-            className="min-h-[42px] px-3 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm font-bold text-stone-800"
+    <div className="space-y-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+          <button
+            type="button"
+            onClick={() => setGroupFilter('all')}
+            className={`min-h-[38px] px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-semibold whitespace-nowrap ${
+              groupFilter === 'all'
+                ? 'bg-stone-900 text-white'
+                : 'bg-white text-stone-700 border border-stone-200'
+            }`}
           >
-            <option value="all">Все группы</option>
-            {groups.map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.name}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="min-h-[42px] px-3 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm font-bold text-stone-800"
-          >
-            <option value="all">Все статусы</option>
-            <option value="active">Активные</option>
-            <option value="cancelled">Отменённые</option>
-          </select>
+            Все группы ({lessons.length})
+          </button>
+          {groups.map((grp) => (
+            <button
+              key={grp.id}
+              type="button"
+              onClick={() => setGroupFilter(grp.id)}
+              className={`min-h-[38px] px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-semibold whitespace-nowrap ${
+                groupFilter === grp.id
+                  ? 'bg-stone-900 text-white'
+                  : 'bg-white text-stone-700 border border-stone-200'
+              }`}
+            >
+              {grp.name}
+            </button>
+          ))}
         </div>
 
         <button
           type="button"
-          onClick={() =>
-            onAddLesson(groupFilter !== 'all' ? groupFilter : groups[0]?.id || '')
-          }
-          className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold cursor-pointer"
+          onClick={onOpenNewLesson}
+          className="w-full sm:w-auto min-h-[44px] px-4 py-2 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white font-semibold text-sm flex items-center justify-center gap-1.5"
         >
           <Plus className="w-4 h-4" />
-          <span>Новое занятие и тема</span>
+          <span>Новое занятие</span>
         </button>
       </div>
 
-      {filteredLessons.length === 0 ? (
-        <div className="bg-white rounded-2xl sm:rounded-3xl p-10 text-center border border-stone-200 text-stone-500 text-sm">
-          Занятий по выбранным фильтрам пока нет.
+      {sortedLessons.length === 0 ? (
+        <div className="bg-white rounded-3xl border border-stone-200 p-8 text-center text-sm text-stone-500">
+          Занятия ещё не добавлены. Нажмите «Новое занятие», чтобы указать дату и тему урока.
         </div>
       ) : (
-        <div className="space-y-2.5 sm:space-y-3">
-          {filteredLessons.map((les) => {
-            const isCancelled = les.status === 'cancelled';
-            const grp = groupsMap[les.groupId];
-            const groupStudents = students
-              .filter((s) => s.groupId === les.groupId)
-              .sort((a, b) => a.lastName.localeCompare(b.lastName, 'ru'));
-            const isExpanded = expandedLessonId === les.id;
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {sortedLessons.map((lesson) => {
+            const grp = groupMap[lesson.groupId];
+            const grpStudents = students.filter((s) => s.groupId === lesson.groupId);
+            const isCancelled = lesson.status === 'cancelled';
 
-            const presentCount = groupStudents.filter(
-              (s) => les.attendance?.[s.id] === 'present'
-            ).length;
+            let presentCount = 0;
+            let absentCount = 0;
+            let sickCount = 0;
+            grpStudents.forEach((st) => {
+              const code = attendance[`${lesson.id}_${st.id}`];
+              if (code === 'present') presentCount += 1;
+              else if (code === 'absent') absentCount += 1;
+              else if (code === 'sick') sickCount += 1;
+            });
 
             return (
               <div
-                key={les.id}
-                className={`bg-white rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 border transition-all ${
-                  isCancelled
-                    ? 'border-slate-300 bg-slate-50/70'
-                    : 'border-stone-200/90 shadow-2xs'
+                key={lesson.id}
+                className={`bg-white rounded-2xl border p-4 shadow-2xs flex flex-col justify-between gap-3 ${
+                  isCancelled ? 'border-slate-300 bg-slate-50/70' : 'border-stone-200'
                 }`}
               >
-                <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
-                  <div className="space-y-1.5 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-100 text-amber-900 text-xs font-extrabold">
-                        <Calendar className="w-3.5 h-3.5" />
-                        {formatDateFull(les.date)}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-sm text-stone-900">
+                        {formatDateRu(lesson.date)}
                       </span>
-                      <span className="px-2.5 py-1 rounded-xl bg-stone-100 text-stone-700 text-xs font-bold">
-                        {grp ? grp.name : 'Группа не указана'}
-                      </span>
-                      {isCancelled ? (
-                        <span className="px-2.5 py-1 rounded-xl bg-slate-200 text-slate-800 text-xs font-extrabold">
-                          Отменено (О)
-                        </span>
-                      ) : (
-                        <span className="px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-bold">
-                          Было: {presentCount}/{groupStudents.length}
+                      {grp && (
+                        <span className="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 text-xs font-semibold">
+                          {grp.name}
                         </span>
                       )}
                     </div>
-
-                    <h3 className="text-base sm:text-lg font-extrabold text-stone-900">
-                      {les.topic}
-                    </h3>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 text-xs text-stone-600 pt-0.5">
-                      {les.materials && (
-                        <div>
-                          <span className="font-bold text-stone-700">
-                            Материалы:
-                          </span>{' '}
-                          {les.materials}
-                        </div>
-                      )}
-                      {les.technique && (
-                        <div>
-                          <span className="font-bold text-stone-700">
-                            Техника:
-                          </span>{' '}
-                          {les.technique}
-                        </div>
-                      )}
-                      {les.cancelReason && (
-                        <div className="text-rose-700 font-semibold sm:col-span-2">
-                          Причина отмены: {les.cancelReason}
-                        </div>
-                      )}
-                      {les.notes && (
-                        <div className="text-stone-500 italic sm:col-span-2">
-                          Заметка: {les.notes}
-                        </div>
-                      )}
-                    </div>
+                    {isCancelled ? (
+                      <span className="px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-700 text-xs font-semibold">
+                        Отменено преподавателем
+                      </span>
+                    ) : (
+                      <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold">
+                        По расписанию
+                      </span>
+                    )}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5 shrink-0 pt-1 md:pt-0">
+                  <h3 className="font-bold text-base text-stone-900">
+                    {lesson.topic || 'Тема не указана'}
+                  </h3>
+
+                  {isCancelled && lesson.cancelReason && (
+                    <p className="text-xs text-slate-600 bg-slate-100 px-3 py-2 rounded-xl">
+                      Причина отмены: {lesson.cancelReason}
+                    </p>
+                  )}
+
+                  {(lesson.materials || lesson.technique) && (
+                    <div className="text-xs text-stone-600 space-y-1">
+                      {lesson.materials && (
+                        <div>
+                          <span className="font-semibold text-stone-700">Материалы:</span>{' '}
+                          {lesson.materials}
+                        </div>
+                      )}
+                      {lesson.technique && (
+                        <div>
+                          <span className="font-semibold text-stone-700">Техника:</span>{' '}
+                          {lesson.technique}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {lesson.notes && (
+                    <p className="text-xs text-stone-500 italic bg-stone-50 px-2.5 py-1.5 rounded-lg">
+                      {lesson.notes}
+                    </p>
+                  )}
+                </div>
+
+                <div className="pt-2 border-t border-stone-100 space-y-2.5">
+                  <div className="flex items-center gap-2 text-xs text-stone-600">
+                    <span>В группе: {grpStudents.length}</span>
+                    <span>·</span>
+                    <span className="text-emerald-700 font-semibold">✓ {presentCount}</span>
+                    <span className="text-rose-700 font-semibold">× {absentCount}</span>
+                    <span className="text-amber-700 font-semibold">Б {sickCount}</span>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
                     <button
                       type="button"
-                      onClick={() =>
-                        setExpandedLessonId(isExpanded ? null : les.id)
-                      }
-                      className="min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 text-xs font-bold cursor-pointer"
+                      onClick={() => onOpenLessonDetails(lesson)}
+                      className="flex-1 min-h-[40px] px-3 py-1.5 rounded-xl bg-stone-900 text-white text-xs font-semibold"
                     >
-                      <span>Список ({groupStudents.length})</span>
-                      {isExpanded ? (
-                        <ChevronDown className="w-3.5 h-3.5" />
-                      ) : (
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      )}
+                      Список и отметки
                     </button>
-
+                    <button
+                      type="button"
+                      onClick={() => onEditLesson(lesson)}
+                      className="min-h-[40px] px-3 py-1.5 rounded-xl border border-stone-200 text-stone-700 text-xs font-semibold hover:bg-stone-50"
+                    >
+                      Изм.
+                    </button>
                     {!isCancelled && (
                       <button
                         type="button"
-                        onClick={() => onCancelLesson(les)}
-                        className="min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
-                        title="Отменить занятие для всей группы и перенести"
+                        onClick={() => onOpenCancelLesson(lesson)}
+                        className="min-h-[40px] px-3 py-1.5 rounded-xl border border-slate-300 bg-slate-100 text-slate-700 text-xs font-semibold hover:bg-slate-200"
                       >
-                        <CalendarOff className="w-3.5 h-3.5" />
-                        <span>Отмена (О)</span>
+                        Отменить урок
                       </button>
                     )}
-
                     <button
                       type="button"
-                      onClick={() => onEditLesson(les)}
-                      className="w-9 h-9 rounded-xl hover:bg-amber-50 text-stone-500 hover:text-amber-700 flex items-center justify-center cursor-pointer"
-                      title="Редактировать тему и детали"
-                    >
-                      <Edit3 className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteLesson(les)}
-                      className="w-9 h-9 rounded-xl hover:bg-rose-50 text-stone-400 hover:text-rose-600 flex items-center justify-center cursor-pointer"
+                      onClick={() => onDeleteLesson(lesson)}
+                      className="min-h-[40px] p-2 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50"
                       title="Удалить занятие"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
-
-                {isExpanded && (
-                  <div className="mt-3.5 pt-3 border-t border-stone-200/80 space-y-2">
-                    <div className="text-xs font-bold text-stone-500 uppercase tracking-wider">
-                      Посещаемость на {formatDateFull(les.date)}:
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {groupStudents.map((st) => {
-                        const currentMark = les.attendance?.[st.id] || null;
-                        return (
-                          <div
-                            key={st.id}
-                            className="flex items-center justify-between gap-2 p-2.5 rounded-2xl bg-stone-50 border border-stone-200/70"
-                          >
-                            <span className="text-xs sm:text-sm font-bold text-stone-800 truncate">
-                              {st.lastName} {st.firstName}
-                            </span>
-                            <div className="flex items-center gap-1 shrink-0">
-                              {Object.values(MARKS_CONFIG).map((m) => (
-                                <button
-                                  key={m.key}
-                                  type="button"
-                                  onClick={() =>
-                                    onSetMark(
-                                      les.id,
-                                      st.id,
-                                      currentMark === m.key ? null : m.key
-                                    )
-                                  }
-                                  className={`w-9 h-9 rounded-xl border text-xs font-extrabold cursor-pointer transition-all ${
-                                    currentMark === m.key
-                                      ? `${m.badgeBg} ring-2 ring-amber-400`
-                                      : 'bg-white text-stone-400 border-stone-200 hover:text-stone-700'
-                                  }`}
-                                  title={m.label}
-                                >
-                                  {m.symbol}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
               </div>
             );
           })}
@@ -1887,206 +1645,269 @@ function LessonsSection({
   );
 }
 
-// ============================================================================
-// 3. РАЗДЕЛ «УЧЕНИКИ И ГРУППЫ»
-// ============================================================================
-
+/* ============================================================================
+   3. РАЗДЕЛ «УЧЕНИКИ И ГРУППЫ»
+   ============================================================================ */
 function StudentsSection({
   groups,
-  groupsMap,
   students,
   studentStatsMap,
-  onAddStudent,
+  onOpenGroupModal,
+  onDeleteGroup,
+  onOpenNewStudent,
   onEditStudent,
   onDeleteStudent,
-  onOpenGroups,
-  onOpenPayment,
-  onOpenHistory,
+  onOpenPaymentForStudent,
+  onOpenStudentHistory,
 }) {
   const [groupFilter, setGroupFilter] = useState('all');
   const [search, setSearch] = useState('');
-  const [onlyLowBalance, setOnlyLowBalance] = useState(false);
+  const [sortByBalance, setSortByBalance] = useState(true);
+
+  const groupMap = useMemo(() => {
+    const m = {};
+    groups.forEach((g) => {
+      m[g.id] = g;
+    });
+    return m;
+  }, [groups]);
 
   const filteredStudents = useMemo(() => {
     return students
-      .filter((st) => {
-        if (groupFilter !== 'all' && st.groupId !== groupFilter) return false;
-        if (search.trim()) {
-          const q = search.trim().toLowerCase();
-          const full = `${st.lastName} ${st.firstName} ${st.parentContact || ''}`.toLowerCase();
-          if (!full.includes(q)) return false;
-        }
-        if (onlyLowBalance) {
-          const bal = studentStatsMap[st.id]?.balance ?? 0;
-          if (bal > 2) return false;
-        }
-        return true;
+      .filter((s) => (groupFilter === 'all' ? true : s.groupId === groupFilter))
+      .filter((s) => {
+        if (!search.trim()) return true;
+        const q = search.toLowerCase();
+        return (
+          `${s.lastName} ${s.firstName}`.toLowerCase().includes(q) ||
+          (s.parentName || '').toLowerCase().includes(q) ||
+          (s.phone || '').toLowerCase().includes(q)
+        );
       })
       .sort((a, b) => {
-        const balA = studentStatsMap[a.id]?.balance ?? 0;
-        const balB = studentStatsMap[b.id]?.balance ?? 0;
-        if (balA !== balB) return balA - balB;
-        return a.lastName.localeCompare(b.lastName, 'ru');
+        if (sortByBalance) {
+          const remA = studentStatsMap[a.id]?.remainingLessons ?? 0;
+          const remB = studentStatsMap[b.id]?.remainingLessons ?? 0;
+          if (remA !== remB) return remA - remB;
+        }
+        return `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`, 'ru');
       });
-  }, [students, groupFilter, search, onlyLowBalance, studentStatsMap]);
+  }, [students, groupFilter, search, sortByBalance, studentStatsMap]);
 
   return (
-    <div className="space-y-3 sm:space-y-4">
-      <div className="bg-white rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 border border-stone-200/80 shadow-2xs space-y-2.5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
-            <select
-              value={groupFilter}
-              onChange={(e) => setGroupFilter(e.target.value)}
-              className="min-h-[42px] px-3 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm font-bold text-stone-800"
-            >
-              <option value="all">Все ({students.length})</option>
-              {groups.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name}
-                </option>
-              ))}
-            </select>
-
-            <label className="min-h-[42px] inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-rose-50/70 border border-rose-200 text-xs font-bold text-rose-800 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={onlyLowBalance}
-                onChange={(e) => setOnlyLowBalance(e.target.checked)}
-                className="accent-rose-600 w-4 h-4"
-              />
-              <span>Ост. ≤ 2</span>
-            </label>
-          </div>
-
-          <div className="grid grid-cols-2 sm:flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onOpenGroups}
-              className="min-h-[42px] px-3.5 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 text-xs sm:text-sm font-bold cursor-pointer"
-            >
-              Группы ({groups.length})
-            </button>
-            <button
-              type="button"
-              onClick={onAddStudent}
-              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs sm:text-sm font-bold cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Ученик</span>
-            </button>
-          </div>
+    <div className="space-y-4">
+      {/* Блок групп */}
+      <div className="bg-white rounded-2xl border border-stone-200 p-3.5 space-y-2.5 shadow-2xs">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-bold text-stone-800">Учебные группы ({groups.length})</h2>
+          <button
+            type="button"
+            onClick={onOpenGroupModal}
+            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-stone-900 text-white text-xs font-semibold flex items-center gap-1"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Группа</span>
+          </button>
         </div>
 
-        <div className="relative">
+        {groups.length === 0 ? (
+          <p className="text-xs text-stone-500">
+            Создайте хотя бы одну группу (например, «Младшая 4–6 лет» или «Старшая»), чтобы
+            добавлять учеников.
+          </p>
+        ) : (
+          <div className="flex flex-wrap gap-2">
+            {groups.map((grp) => {
+              const count = students.filter((s) => s.groupId === grp.id).length;
+              return (
+                <div
+                  key={grp.id}
+                  className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-stone-50 border border-stone-200 text-xs"
+                >
+                  <div>
+                    <span className="font-bold text-stone-800">{grp.name}</span>
+                    {grp.description && (
+                      <span className="text-stone-500 ml-1">({grp.description})</span>
+                    )}
+                    <span className="ml-1.5 text-amber-700 font-semibold">· {count} уч.</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteGroup(grp)}
+                    className="text-stone-400 hover:text-rose-600 p-0.5"
+                    title="Удалить группу"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Панель учеников */}
+      <div className="flex flex-col sm:flex-row gap-2">
+        <div className="relative flex-1">
           <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Поиск по фамилии, имени или телефону..."
-            className="w-full min-h-[42px] pl-9 pr-3 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm"
+            placeholder="Поиск по фамилии, имени, родителю..."
+            className="w-full min-h-[44px] pl-10 pr-3 py-2 rounded-2xl border border-stone-200 bg-white text-sm"
           />
+        </div>
+
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => setSortByBalance((v) => !v)}
+            className="min-h-[44px] px-3.5 py-2 rounded-2xl border border-stone-200 bg-white text-xs sm:text-sm font-semibold text-stone-700"
+          >
+            {sortByBalance ? 'Сначала с малым остатком' : 'По алфавиту'}
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenNewStudent}
+            disabled={groups.length === 0}
+            className="min-h-[44px] px-4 py-2 rounded-2xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-semibold text-sm flex items-center gap-1.5 shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Ученик</span>
+          </button>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-        {filteredStudents.map((st) => {
-          const grp = groupsMap[st.groupId];
-          const stats = studentStatsMap[st.id] || {
-            totalPaid: 0,
-            usedCount: 0,
-            balance: 0,
-            lastPaymentDate: null,
-          };
-          const isLow = stats.balance <= 1;
-
-          return (
-            <div
-              key={st.id}
-              className="bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-5 border border-stone-200/90 shadow-2xs flex flex-col justify-between gap-3.5"
+      {/* Фильтр групп */}
+      {groups.length > 0 && (
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+          <button
+            type="button"
+            onClick={() => setGroupFilter('all')}
+            className={`min-h-[36px] px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap ${
+              groupFilter === 'all'
+                ? 'bg-stone-900 text-white'
+                : 'bg-white text-stone-700 border border-stone-200'
+            }`}
+          >
+            Все ({students.length})
+          </button>
+          {groups.map((grp) => (
+            <button
+              key={grp.id}
+              type="button"
+              onClick={() => setGroupFilter(grp.id)}
+              className={`min-h-[36px] px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap ${
+                groupFilter === grp.id
+                  ? 'bg-stone-900 text-white'
+                  : 'bg-white text-stone-700 border border-stone-200'
+              }`}
             >
-              <div className="space-y-2">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <h3 className="text-base sm:text-lg font-extrabold text-stone-900">
-                      {st.lastName} {st.firstName}
-                    </h3>
-                    <div className="text-xs font-semibold text-amber-700">
-                      {grp ? grp.name : 'Без группы'}
+              {grp.name}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Список карточек учеников */}
+      {filteredStudents.length === 0 ? (
+        <div className="bg-white rounded-3xl border border-stone-200 p-8 text-center text-sm text-stone-500">
+          {groups.length === 0
+            ? 'Сначала создайте группу выше, а затем добавьте учеников.'
+            : 'Ученики не найдены. Нажмите «+ Ученик», чтобы добавить ребёнка.'}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+          {filteredStudents.map((st) => {
+            const grp = groupMap[st.groupId];
+            const stats = studentStatsMap[st.id] || {
+              paidLessons: 0,
+              usedLessons: 0,
+              remainingLessons: 0,
+            };
+            const rem = stats.remainingLessons;
+            const remClass =
+              rem <= 0
+                ? 'bg-rose-100 text-rose-800 border-rose-200'
+                : rem <= 2
+                ? 'bg-amber-100 text-amber-800 border-amber-200'
+                : 'bg-emerald-100 text-emerald-800 border-emerald-200';
+
+            return (
+              <div
+                key={st.id}
+                className="bg-white rounded-2xl border border-stone-200 p-4 shadow-2xs flex flex-col justify-between gap-3"
+              >
+                <div className="space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 className="font-bold text-base text-stone-900">
+                        {st.lastName} {st.firstName}
+                      </h3>
+                      {grp && (
+                        <span className="inline-block mt-1 px-2 py-0.5 rounded-md bg-stone-100 text-stone-700 text-xs font-medium">
+                          {grp.name}
+                        </span>
+                      )}
+                    </div>
+                    <div className={`px-2.5 py-1 rounded-xl border text-center ${remClass}`}>
+                      <div className="text-[10px] uppercase font-bold">Остаток</div>
+                      <div className="text-base font-extrabold leading-tight">{rem}</div>
                     </div>
                   </div>
-                  <div
-                    className={`px-3 py-1 rounded-2xl border text-center shrink-0 ${
-                      isLow
-                        ? 'bg-rose-50 border-rose-200 text-rose-800'
-                        : 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                    }`}
+
+                  {(st.parentName || st.phone) && (
+                    <div className="text-xs text-stone-600 flex items-center gap-2 flex-wrap">
+                      {st.parentName && (
+                        <span className="flex items-center gap-1">
+                          <User className="w-3.5 h-3.5 text-stone-400" />
+                          {st.parentName}
+                        </span>
+                      )}
+                      {st.phone && (
+                        <span className="flex items-center gap-1">
+                          <Phone className="w-3.5 h-3.5 text-stone-400" />
+                          {st.phone}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {st.notes && <p className="text-xs text-stone-500">{st.notes}</p>}
+
+                  <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
+                    <div className="bg-stone-50 px-2.5 py-1.5 rounded-xl">
+                      <span className="text-stone-500">Оплачено:</span>{' '}
+                      <span className="font-bold text-stone-800">{stats.paidLessons} зан.</span>
+                    </div>
+                    <div className="bg-stone-50 px-2.5 py-1.5 rounded-xl">
+                      <span className="text-stone-500">Использовано:</span>{' '}
+                      <span className="font-bold text-stone-800">{stats.usedLessons} зан.</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 pt-2 border-t border-stone-100">
+                  <button
+                    type="button"
+                    onClick={() => onOpenPaymentForStudent(st.id)}
+                    className="flex-1 min-h-[40px] px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
                   >
-                    <div className="text-[10px] font-bold uppercase">
-                      Остаток
-                    </div>
-                    <div className="text-lg font-black leading-tight">
-                      {stats.balance}
-                    </div>
-                  </div>
-                </div>
-
-                {st.parentContact && (
-                  <div className="flex items-center gap-1.5 text-xs text-stone-600">
-                    <Phone className="w-3.5 h-3.5 text-stone-400 shrink-0" />
-                    <span className="truncate">{st.parentContact}</span>
-                  </div>
-                )}
-
-                {st.note && (
-                  <p className="text-xs text-stone-500 bg-stone-50 p-2.5 rounded-xl border border-stone-100">
-                    {st.note}
-                  </p>
-                )}
-
-                <div className="grid grid-cols-3 gap-2 pt-1 text-center text-xs">
-                  <div className="p-2 rounded-xl bg-stone-50">
-                    <div className="text-stone-400 text-[10px]">Оплачено</div>
-                    <div className="font-extrabold text-stone-800">
-                      {stats.totalPaid}
-                    </div>
-                  </div>
-                  <div className="p-2 rounded-xl bg-stone-50">
-                    <div className="text-stone-400 text-[10px]">Списано</div>
-                    <div className="font-extrabold text-stone-800">
-                      {stats.usedCount}
-                    </div>
-                  </div>
-                  <div className="p-2 rounded-xl bg-stone-50">
-                    <div className="text-stone-400 text-[10px]">Оплата</div>
-                    <div className="font-bold text-stone-700">
-                      {formatDateShort(stats.lastPaymentDate)}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-stone-100">
-                <button
-                  type="button"
-                  onClick={() => onOpenPayment(st.id)}
-                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold cursor-pointer"
-                >
-                  + Оплата
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenHistory(st.id)}
-                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold cursor-pointer"
-                >
-                  Карточка
-                </button>
-                <div className="flex items-center gap-1">
+                    + Оплата
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenStudentHistory(st.id)}
+                    className="flex-1 min-h-[40px] px-2.5 py-1.5 rounded-xl bg-stone-900 text-white text-xs font-semibold"
+                  >
+                    Карточка
+                  </button>
                   <button
                     type="button"
                     onClick={() => onEditStudent(st)}
-                    className="w-9 h-9 rounded-xl hover:bg-stone-100 text-stone-500 flex items-center justify-center cursor-pointer"
+                    className="min-h-[40px] p-2 rounded-xl border border-stone-200 text-stone-600 hover:bg-stone-50"
                     title="Редактировать"
                   >
                     <Edit3 className="w-4 h-4" />
@@ -2094,202 +1915,159 @@ function StudentsSection({
                   <button
                     type="button"
                     onClick={() => onDeleteStudent(st)}
-                    className="w-9 h-9 rounded-xl hover:bg-rose-50 text-stone-400 hover:text-rose-600 flex items-center justify-center cursor-pointer"
+                    className="min-h-[40px] p-2 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50"
                     title="Удалить"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
               </div>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
 
-// ============================================================================
-// 4. РАЗДЕЛ «ОПЛАТЫ И АБОНЕМЕНТЫ» (КАРТОЧКИ НА IPHONE 12 + ТАБЛИЦА НА ПК)
-// ============================================================================
-
+/* ============================================================================
+   4. РАЗДЕЛ «ОПЛАТЫ И АБОНЕМЕНТЫ»
+   ============================================================================ */
 function PaymentsSection({
-  payments,
+  groups,
   students,
-  groupsMap,
+  payments,
   studentStatsMap,
-  onOpenPayment,
+  onOpenPaymentModal,
   onDeletePayment,
-  onOpenHistory,
+  onOpenStudentHistory,
 }) {
   const [studentFilter, setStudentFilter] = useState('all');
 
-  const studentsMap = useMemo(() => {
-    const map = {};
+  const studentMap = useMemo(() => {
+    const m = {};
     students.forEach((s) => {
-      map[s.id] = s;
+      m[s.id] = s;
     });
-    return map;
+    return m;
   }, [students]);
 
-  const sortedStudents = useMemo(
-    () =>
-      [...students].sort((a, b) => a.lastName.localeCompare(b.lastName, 'ru')),
-    [students]
-  );
+  const groupMap = useMemo(() => {
+    const m = {};
+    groups.forEach((g) => {
+      m[g.id] = g;
+    });
+    return m;
+  }, [groups]);
 
-  const filteredPayments = useMemo(() => {
+  const sortedPayments = useMemo(() => {
     return payments
-      .filter((p) => {
-        if (studentFilter !== 'all' && p.studentId !== studentFilter) {
-          return false;
-        }
-        return true;
-      })
-      .sort((a, b) => b.date.localeCompare(a.date));
+      .filter((p) => (studentFilter === 'all' ? true : p.studentId === studentFilter))
+      .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   }, [payments, studentFilter]);
 
-  const totalAmount = useMemo(
-    () =>
-      filteredPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0),
-    [filteredPayments]
-  );
-
-  const totalLessons = useMemo(
-    () =>
-      filteredPayments.reduce(
-        (sum, p) => sum + (Number(p.lessonsCount) || 0),
-        0
-      ),
-    [filteredPayments]
-  );
+  const totalAmount = useMemo(() => {
+    return sortedPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+  }, [sortedPayments]);
 
   return (
-    <div className="space-y-3 sm:space-y-4">
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
-        <div className="col-span-2 sm:col-span-1 bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-5 border border-stone-200/80 shadow-2xs">
-          <div className="text-[11px] font-bold text-stone-400 uppercase">
-            Сумма по выборке
-          </div>
-          <div className="text-xl sm:text-2xl font-black text-emerald-700 mt-0.5">
-            {formatSum(totalAmount)}
-          </div>
-          <div className="text-xs text-stone-500 mt-0.5">
-            Платежей: {filteredPayments.length}
-          </div>
-        </div>
-
-        <div className="bg-white rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 border border-stone-200/80 shadow-2xs">
-          <div className="text-[11px] font-bold text-stone-400 uppercase">
-            Занятий
-          </div>
-          <div className="text-lg sm:text-2xl font-black text-stone-900 mt-0.5">
-            {totalLessons} зан.
+    <div className="space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-white p-4 rounded-2xl border border-stone-200 shadow-2xs">
+        <div>
+          <div className="text-xs text-stone-500">Общая сумма по выбранным оплатам</div>
+          <div className="text-xl font-extrabold text-emerald-700 mt-0.5">
+            {formatMoney(totalAmount)}
           </div>
           <div className="text-[11px] text-stone-500 mt-0.5">
-            Без срока
+            Все абонементы бессрочные и действуют до полного использования занятий
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 border border-stone-200/80 shadow-2xs flex flex-col justify-between">
-          <div className="text-[11px] font-bold text-stone-400 uppercase">
-            Абонемент
-          </div>
-          <button
-            type="button"
-            onClick={() =>
-              onOpenPayment(studentFilter !== 'all' ? studentFilter : '')
-            }
-            className="mt-1.5 w-full min-h-[40px] py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
-          >
-            <Plus className="w-4 h-4 shrink-0" />
-            <span>Оплата</span>
-          </button>
-        </div>
-      </div>
-
-      <div className="bg-white rounded-2xl sm:rounded-3xl p-3.5 sm:p-4 border border-stone-200/80 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Filter className="w-4 h-4 text-stone-400" />
-          <span className="text-xs font-bold text-stone-600">
-            Фильтр по ученику:
-          </span>
-        </div>
-        <select
-          value={studentFilter}
-          onChange={(e) => setStudentFilter(e.target.value)}
-          className="min-h-[42px] px-3.5 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm font-bold text-stone-800 sm:min-w-[260px]"
+        <button
+          type="button"
+          onClick={() => onOpenPaymentModal('')}
+          disabled={students.length === 0}
+          className="min-h-[46px] px-4 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold text-sm flex items-center justify-center gap-1.5"
         >
-          <option value="all">Все ученики</option>
-          {sortedStudents.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.lastName} {s.firstName} (ост:{' '}
-              {studentStatsMap[s.id]?.balance ?? 0})
-            </option>
-          ))}
-        </select>
+          <Plus className="w-4 h-4" />
+          <span>Оформить абонемент</span>
+        </button>
       </div>
 
-      {filteredPayments.length === 0 ? (
-        <div className="bg-white rounded-2xl sm:rounded-3xl border border-stone-200/90 p-10 text-center text-stone-500 text-sm">
-          Записей об оплате пока нет.
+      {students.length > 0 && (
+        <div>
+          <select
+            value={studentFilter}
+            onChange={(e) => setStudentFilter(e.target.value)}
+            className="w-full sm:max-w-xs min-h-[44px] px-3.5 py-2 rounded-2xl border border-stone-200 bg-white text-sm font-medium"
+          >
+            <option value="all">Все ученики ({payments.length} оплат)</option>
+            {students.map((st) => (
+              <option key={st.id} value={st.id}>
+                {st.lastName} {st.firstName}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      {sortedPayments.length === 0 ? (
+        <div className="bg-white rounded-3xl border border-stone-200 p-8 text-center text-sm text-stone-500">
+          Записей об оплатах пока нет. Нажмите «+ Оформить абонемент».
         </div>
       ) : (
         <>
-          {/* Мобильные карточки платежей для iPhone 12 (без горизонтального скролла) */}
-          <div className="md:hidden space-y-2.5">
-            {filteredPayments.map((p) => {
-              const st = studentsMap[p.studentId];
+          {/* Мобильный карточный вид */}
+          <div className="space-y-2.5 sm:hidden">
+            {sortedPayments.map((pay) => {
+              const st = studentMap[pay.studentId];
+              const grp = st ? groupMap[st.groupId] : null;
+              const rem = st ? studentStatsMap[st.id]?.remainingLessons ?? 0 : 0;
+
               return (
                 <div
-                  key={p.id}
-                  className="bg-white rounded-2xl p-3.5 border border-stone-200/90 shadow-2xs space-y-2"
+                  key={pay.id}
+                  className="bg-white rounded-2xl border border-stone-200 p-3.5 shadow-2xs space-y-2"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      {st ? (
-                        <button
-                          type="button"
-                          onClick={() => onOpenHistory(st.id)}
-                          className="font-extrabold text-sm text-stone-900 hover:text-amber-700 text-left cursor-pointer truncate block"
-                        >
-                          {st.lastName} {st.firstName}
-                        </button>
-                      ) : (
-                        <span className="text-xs text-stone-400">
-                          Ученик удалён
-                        </span>
-                      )}
-                      <div className="text-[11px] text-stone-500 mt-0.5">
-                        {formatDateFull(p.date)}
-                        {st && groupsMap[st.groupId]?.name
-                          ? ` · ${groupsMap[st.groupId].name}`
-                          : ''}
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => st && onOpenStudentHistory(st.id)}
+                        className="font-bold text-sm text-stone-900 text-left"
+                      >
+                        {st ? `${st.lastName} ${st.firstName}` : 'Удалённый ученик'}
+                      </button>
+                      <div className="text-xs text-stone-500 mt-0.5">
+                        {formatDateRu(pay.date)} {grp ? `· ${grp.name}` : ''}
                       </div>
                     </div>
-                    <span className="px-2.5 py-1 rounded-xl bg-emerald-100 text-emerald-800 font-extrabold text-xs shrink-0">
-                      +{p.lessonsCount} зан.
-                    </span>
+                    <div className="text-right">
+                      <div className="font-extrabold text-sm text-emerald-700">
+                        {formatMoney(pay.amount)}
+                      </div>
+                      <span className="inline-block mt-0.5 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-bold">
+                        +{pay.lessonsCount} зан.
+                      </span>
+                    </div>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-stone-100">
-                    <div className="min-w-0">
-                      <div className="text-sm font-black text-stone-900">
-                        {formatSum(p.amount)}
-                      </div>
-                      {p.comment && (
-                        <div className="text-xs text-stone-500 truncate">
-                          {p.comment}
-                        </div>
-                      )}
-                    </div>
+                  {pay.comment && (
+                    <p className="text-xs text-stone-600 bg-stone-50 px-2.5 py-1.5 rounded-lg">
+                      {pay.comment}
+                    </p>
+                  )}
+
+                  <div className="flex items-center justify-between pt-1 border-t border-stone-100 text-xs">
+                    <span className="text-stone-500">
+                      Текущий остаток ученика: <strong className="text-stone-800">{rem} зан.</strong>
+                    </span>
                     <button
                       type="button"
-                      onClick={() => onDeletePayment(p)}
-                      className="w-9 h-9 rounded-xl hover:bg-rose-50 text-stone-400 hover:text-rose-600 flex items-center justify-center cursor-pointer shrink-0"
-                      title="Удалить запись об оплате"
+                      onClick={() => onDeletePayment(pay)}
+                      className="text-rose-600 font-semibold px-2 py-1"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      Удалить
                     </button>
                   </div>
                 </div>
@@ -2297,71 +2075,60 @@ function PaymentsSection({
             })}
           </div>
 
-          {/* Таблица для планшетов и компьютеров */}
-          <div className="hidden md:block bg-white rounded-3xl border border-stone-200/90 shadow-2xs overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="bg-stone-100/90 border-b border-stone-200 text-xs font-bold text-stone-600">
-                    <th className="px-4 py-3">Дата оплаты</th>
-                    <th className="px-4 py-3">Ученик</th>
-                    <th className="px-4 py-3">Занятий</th>
-                    <th className="px-4 py-3">Сумма</th>
-                    <th className="px-4 py-3">Комментарий</th>
-                    <th className="px-4 py-3 text-right">Действия</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-stone-100 text-sm">
-                  {filteredPayments.map((p) => {
-                    const st = studentsMap[p.studentId];
-                    return (
-                      <tr key={p.id} className="hover:bg-stone-50/80">
-                        <td className="px-4 py-3 font-semibold text-stone-700 whitespace-nowrap">
-                          {formatDateFull(p.date)}
-                        </td>
-                        <td className="px-4 py-3">
-                          {st ? (
-                            <button
-                              type="button"
-                              onClick={() => onOpenHistory(st.id)}
-                              className="font-bold text-stone-900 hover:text-amber-700 text-left cursor-pointer"
-                            >
-                              {st.lastName} {st.firstName}
-                              <span className="block text-[11px] font-normal text-stone-400">
-                                {groupsMap[st.groupId]?.name || ''}
-                              </span>
-                            </button>
-                          ) : (
-                            <span className="text-stone-400">Ученик удалён</span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 whitespace-nowrap">
-                          <span className="px-2.5 py-1 rounded-xl bg-emerald-100 text-emerald-800 font-extrabold text-xs">
-                            +{p.lessonsCount} зан.
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 font-extrabold text-stone-900 whitespace-nowrap">
-                          {formatSum(p.amount)}
-                        </td>
-                        <td className="px-4 py-3 text-stone-600">
-                          {p.comment || '—'}
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          <button
-                            type="button"
-                            onClick={() => onDeletePayment(p)}
-                            className="p-2 rounded-xl hover:bg-rose-50 text-stone-400 hover:text-rose-600 cursor-pointer"
-                            title="Удалить запись об оплате"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+          {/* Таблица для компьютера */}
+          <div className="hidden sm:block bg-white rounded-2xl border border-stone-200 overflow-hidden shadow-2xs">
+            <table className="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr className="bg-stone-50 border-b border-stone-200 text-xs text-stone-600">
+                  <th className="px-4 py-3 font-bold">Дата оплаты</th>
+                  <th className="px-4 py-3 font-bold">Ученик</th>
+                  <th className="px-4 py-3 font-bold">Занятий</th>
+                  <th className="px-4 py-3 font-bold">Сумма</th>
+                  <th className="px-4 py-3 font-bold">Комментарий</th>
+                  <th className="px-4 py-3 text-right font-bold">Действия</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100">
+                {sortedPayments.map((pay) => {
+                  const st = studentMap[pay.studentId];
+                  const grp = st ? groupMap[st.groupId] : null;
+                  return (
+                    <tr key={pay.id} className="hover:bg-stone-50">
+                      <td className="px-4 py-3 whitespace-nowrap">{formatDateRu(pay.date)}</td>
+                      <td className="px-4 py-3">
+                        <button
+                          type="button"
+                          onClick={() => st && onOpenStudentHistory(st.id)}
+                          className="font-semibold text-stone-900 hover:text-amber-700"
+                        >
+                          {st ? `${st.lastName} ${st.firstName}` : 'Удалённый ученик'}
+                        </button>
+                        {grp && <span className="ml-2 text-xs text-stone-500">({grp.name})</span>}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className="px-2.5 py-0.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-xs">
+                          +{pay.lessonsCount} зан.
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 font-bold text-emerald-700 whitespace-nowrap">
+                        {formatMoney(pay.amount)}
+                      </td>
+                      <td className="px-4 py-3 text-stone-600">{pay.comment || '—'}</td>
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => onDeletePayment(pay)}
+                          className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50"
+                          title="Удалить оплату"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         </>
       )}
@@ -2369,1040 +2136,528 @@ function PaymentsSection({
   );
 }
 
-// ============================================================================
-// ГЕНЕРАЦИЯ ОТЧЁТА ОБ ОПЛАТЕ И ПОСЕЩАЕМОСТИ В ФОРМАТЕ JPG
-// ============================================================================
-
-function drawRoundRect(ctx, x, y, w, h, r) {
-  const radius = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + radius, y);
-  ctx.arcTo(x + w, y, x + w, y + h, radius);
-  ctx.arcTo(x + w, y + h, x, y + h, radius);
-  ctx.arcTo(x, y + h, x, y, radius);
-  ctx.arcTo(x, y, x + w, y, radius);
-  ctx.closePath();
-}
-
-function wrapCanvasText(ctx, text, maxWidth) {
-  const safeText = String(text || '');
-  if (!safeText) return [''];
-  const words = safeText.split(/\s+/);
-  const lines = [];
-  let currentLine = '';
-
-  words.forEach((word) => {
-    const testLine = currentLine ? `${currentLine} ${word}` : word;
-    if (ctx.measureText(testLine).width <= maxWidth) {
-      currentLine = testLine;
-    } else {
-      if (currentLine) lines.push(currentLine);
-      currentLine = word;
-    }
-  });
-
-  if (currentLine) lines.push(currentLine);
-  return lines.length > 0 ? lines : [''];
-}
-
-function generateStudentReportJpg({
-  studioName,
-  student,
-  group,
-  stats,
-  chronology,
-}) {
-  const W = 900;
-  const PAD = 44;
-  const INNER_W = W - PAD * 2;
-  const FONT =
-    '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
-
-  const measureCanvas = document.createElement('canvas');
-  const mCtx = measureCanvas.getContext('2d');
-
-  mCtx.font = `600 15px ${FONT}`;
-  const lessonRows = chronology.map((item) => {
-    const topicLines = wrapCanvasText(mCtx, item.topic, 430);
-    const rowH = Math.max(46, topicLines.length * 21 + 22);
-    return { item, topicLines, rowH };
-  });
-
-  mCtx.font = `400 14px ${FONT}`;
-  const paymentRows = stats.payments.map((p) => {
-    const commentLines = wrapCanvasText(mCtx, p.comment || '—', 330);
-    const rowH = Math.max(42, commentLines.length * 20 + 20);
-    return { p, commentLines, rowH };
-  });
-
-  const headerH = 148;
-  const studentCardH = 112;
-  const statsGridH = 112;
-  const paymentsHeaderH = 44;
-  const paymentsTableH =
-    paymentRows.length > 0
-      ? 38 + paymentRows.reduce((acc, r) => acc + r.rowH, 0)
-      : 54;
-  const lessonsHeaderH = 44;
-  const lessonsTableH =
-    lessonRows.length > 0
-      ? 38 + lessonRows.reduce((acc, r) => acc + r.rowH, 0)
-      : 54;
-  const footerH = 76;
-
-  const totalH =
-    headerH +
-    24 +
-    studentCardH +
-    20 +
-    statsGridH +
-    28 +
-    paymentsHeaderH +
-    paymentsTableH +
-    28 +
-    lessonsHeaderH +
-    lessonsTableH +
-    24 +
-    footerH;
-
-  const scale = 2;
-  const canvas = document.createElement('canvas');
-  canvas.width = W * scale;
-  canvas.height = totalH * scale;
-
-  const ctx = canvas.getContext('2d');
-  ctx.scale(scale, scale);
-
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, W, totalH);
-
-  const headerGrad = ctx.createLinearGradient(0, 0, W, headerH);
-  headerGrad.addColorStop(0, '#d97706');
-  headerGrad.addColorStop(0.55, '#ea580c');
-  headerGrad.addColorStop(1, '#e11d48');
-  ctx.fillStyle = headerGrad;
-  ctx.fillRect(0, 0, W, headerH);
-
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
-  ctx.beginPath();
-  ctx.arc(W - 70, 30, 95, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(W - 180, 130, 65, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = '#ffffff';
-  ctx.font = `800 30px ${FONT}`;
-  ctx.fillText(`Студия «${studioName}»`, PAD, 58);
-
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
-  ctx.font = `600 17px ${FONT}`;
-  ctx.fillText('Отчёт об оплате абонемента и посещаемости', PAD, 90);
-
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
-  ctx.font = `500 14px ${FONT}`;
-  ctx.fillText(`Дата формирования: ${formatDateFull(getTodayISO())}`, PAD, 118);
-
-  let y = headerH + 24;
-
-  drawRoundRect(ctx, PAD, y, INNER_W, studentCardH, 20);
-  ctx.fillStyle = '#fafaf9';
-  ctx.fill();
-  ctx.strokeStyle = '#e7e5e4';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-
-  ctx.fillStyle = '#78716c';
-  ctx.font = `700 12px ${FONT}`;
-  ctx.fillText('УЧЕНИК', PAD + 22, y + 30);
-
-  ctx.fillStyle = '#1c1917';
-  ctx.font = `800 26px ${FONT}`;
-  ctx.fillText(`${student.lastName} ${student.firstName}`, PAD + 22, y + 62);
-
-  ctx.fillStyle = '#57534e';
-  ctx.font = `600 15px ${FONT}`;
-  ctx.fillText(
-    group
-      ? `${group.name}${group.schedule ? ` · ${group.schedule}` : ''}`
-      : 'Группа не указана',
-    PAD + 22,
-    y + 88
-  );
-
-  const badgeW = 195;
-  const badgeH = 82;
-  const badgeX = PAD + INNER_W - badgeW - 16;
-  const badgeY = y + 15;
-  const isZeroOrLess = stats.balance <= 0;
-
-  drawRoundRect(ctx, badgeX, badgeY, badgeW, badgeH, 16);
-  ctx.fillStyle = isZeroOrLess ? '#ffe4e6' : '#d1fae5';
-  ctx.fill();
-  ctx.strokeStyle = isZeroOrLess ? '#fda4af' : '#6ee7b7';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-
-  ctx.fillStyle = isZeroOrLess ? '#9f1239' : '#065f46';
-  ctx.font = `700 12px ${FONT}`;
-  ctx.textAlign = 'center';
-  ctx.fillText('ОСТАТОК ЗАНЯТИЙ', badgeX + badgeW / 2, badgeY + 24);
-
-  ctx.font = `900 34px ${FONT}`;
-  ctx.fillText(String(stats.balance), badgeX + badgeW / 2, badgeY + 60);
-
-  ctx.font = `500 11px ${FONT}`;
-  ctx.fillText('Бессрочный абонемент', badgeX + badgeW / 2, badgeY + 75);
-  ctx.textAlign = 'left';
-
-  y += studentCardH + 20;
-
-  const gap = 14;
-  const boxW = (INNER_W - gap * 3) / 4;
-  const summaryCards = [
-    {
-      title: 'Оплачено всего',
-      value: `${stats.totalPaid} зан.`,
-      sub: formatSum(stats.totalMoney),
-      valueColor: '#1c1917',
-      subColor: '#047857',
-    },
-    {
-      title: 'Использовано',
-      value: `${stats.usedCount} зан.`,
-      sub: `✓ Был: ${stats.presentCount} · × Пропуск: ${stats.absentUnexcusedCount}`,
-      valueColor: '#1c1917',
-      subColor: '#57534e',
-    },
-    {
-      title: 'Сохранено',
-      value: `${stats.savedCount} зан.`,
-      sub: `Б Болезнь: ${stats.sickCount} · О Отмена: ${stats.cancelledCount}`,
-      valueColor: '#92400e',
-      subColor: '#57534e',
-    },
-    {
-      title: 'Последняя оплата',
-      value: stats.lastPaymentDate ? formatDateFull(stats.lastPaymentDate) : '—',
-      sub: `Платежей: ${stats.payments.length}`,
-      valueColor: '#1c1917',
-      subColor: '#57534e',
-    },
-  ];
-
-  summaryCards.forEach((card, idx) => {
-    const bx = PAD + idx * (boxW + gap);
-    drawRoundRect(ctx, bx, y, boxW, statsGridH, 16);
-    ctx.fillStyle = '#fafaf9';
-    ctx.fill();
-    ctx.strokeStyle = '#e7e5e4';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    ctx.fillStyle = '#78716c';
-    ctx.font = `600 13px ${FONT}`;
-    ctx.fillText(card.title, bx + 16, y + 28);
-
-    ctx.fillStyle = card.valueColor;
-    ctx.font = `800 22px ${FONT}`;
-    ctx.fillText(card.value, bx + 16, y + 60);
-
-    ctx.fillStyle = card.subColor;
-    ctx.font = `600 12px ${FONT}`;
-    ctx.fillText(card.sub, bx + 16, y + 86);
-  });
-
-  y += statsGridH + 28;
-
-  ctx.fillStyle = '#1c1917';
-  ctx.font = `800 19px ${FONT}`;
-  ctx.fillText('История оплат и абонементов', PAD, y + 26);
-  y += paymentsHeaderH;
-
-  drawRoundRect(ctx, PAD, y, INNER_W, paymentsTableH, 16);
-  ctx.fillStyle = '#ffffff';
-  ctx.fill();
-  ctx.strokeStyle = '#d6d3d1';
-  ctx.lineWidth = 1.2;
-  ctx.stroke();
-
-  if (paymentRows.length === 0) {
-    ctx.fillStyle = '#78716c';
-    ctx.font = `500 14px ${FONT}`;
-    ctx.fillText('Оплат пока не зарегистрировано', PAD + 18, y + 32);
-    y += paymentsTableH;
-  } else {
-    ctx.fillStyle = '#f5f5f4';
-    ctx.fillRect(PAD + 1, y + 1, INNER_W - 2, 36);
-    ctx.strokeStyle = '#e7e5e4';
-    ctx.beginPath();
-    ctx.moveTo(PAD, y + 37);
-    ctx.lineTo(PAD + INNER_W, y + 37);
-    ctx.stroke();
-
-    ctx.fillStyle = '#57534e';
-    ctx.font = `700 13px ${FONT}`;
-    ctx.fillText('Дата', PAD + 18, y + 24);
-    ctx.fillText('Занятий', PAD + 150, y + 24);
-    ctx.fillText('Сумма', PAD + 275, y + 24);
-    ctx.fillText('Комментарий', PAD + 440, y + 24);
-
-    let py = y + 38;
-    paymentRows.forEach((row, idx) => {
-      if (idx > 0) {
-        ctx.strokeStyle = '#f5f5f4';
-        ctx.beginPath();
-        ctx.moveTo(PAD, py);
-        ctx.lineTo(PAD + INNER_W, py);
-        ctx.stroke();
-      }
-      ctx.fillStyle = '#292524';
-      ctx.font = `600 14px ${FONT}`;
-      ctx.fillText(formatDateFull(row.p.date), PAD + 18, py + 26);
-
-      ctx.fillStyle = '#047857';
-      ctx.font = `800 14px ${FONT}`;
-      ctx.fillText(`+${row.p.lessonsCount} зан.`, PAD + 150, py + 26);
-
-      ctx.fillStyle = '#1c1917';
-      ctx.font = `700 14px ${FONT}`;
-      ctx.fillText(formatSum(row.p.amount), PAD + 275, py + 26);
-
-      ctx.fillStyle = '#57534e';
-      ctx.font = `400 14px ${FONT}`;
-      row.commentLines.forEach((line, lIdx) => {
-        ctx.fillText(line, PAD + 440, py + 26 + lIdx * 20);
-      });
-
-      py += row.rowH;
-    });
-    y += paymentsTableH;
-  }
-
-  y += 28;
-
-  ctx.fillStyle = '#1c1917';
-  ctx.font = `800 19px ${FONT}`;
-  ctx.fillText(
-    `Посещаемость и темы занятий (${lessonRows.length})`,
-    PAD,
-    y + 26
-  );
-  y += lessonsHeaderH;
-
-  drawRoundRect(ctx, PAD, y, INNER_W, lessonsTableH, 16);
-  ctx.fillStyle = '#ffffff';
-  ctx.fill();
-  ctx.strokeStyle = '#d6d3d1';
-  ctx.lineWidth = 1.2;
-  ctx.stroke();
-
-  if (lessonRows.length === 0) {
-    ctx.fillStyle = '#78716c';
-    ctx.font = `500 14px ${FONT}`;
-    ctx.fillText('Отметок о занятиях пока нет', PAD + 18, y + 32);
-    y += lessonsTableH;
-  } else {
-    ctx.fillStyle = '#f5f5f4';
-    ctx.fillRect(PAD + 1, y + 1, INNER_W - 2, 36);
-    ctx.strokeStyle = '#e7e5e4';
-    ctx.beginPath();
-    ctx.moveTo(PAD, y + 37);
-    ctx.lineTo(PAD + INNER_W, y + 37);
-    ctx.stroke();
-
-    ctx.fillStyle = '#57534e';
-    ctx.font = `700 13px ${FONT}`;
-    ctx.fillText('Дата', PAD + 18, y + 24);
-    ctx.fillText('Тема занятия', PAD + 135, y + 24);
-    ctx.fillText('Отметка', PAD + 590, y + 24);
-
-    const markColors = {
-      present: { bg: '#d1fae5', border: '#6ee7b7', text: '#065f46' },
-      absent: { bg: '#ffe4e6', border: '#fda4af', text: '#9f1239' },
-      sick: { bg: '#fef3c7', border: '#fcd34d', text: '#92400e' },
-      cancelled: { bg: '#e2e8f0', border: '#cbd5e1', text: '#334155' },
-    };
-
-    let ly = y + 38;
-    lessonRows.forEach((row, idx) => {
-      if (idx > 0) {
-        ctx.strokeStyle = '#f5f5f4';
-        ctx.beginPath();
-        ctx.moveTo(PAD, ly);
-        ctx.lineTo(PAD + INNER_W, ly);
-        ctx.stroke();
-      }
-
-      ctx.fillStyle = '#292524';
-      ctx.font = `700 14px ${FONT}`;
-      ctx.fillText(formatDateFull(row.item.date), PAD + 18, ly + 28);
-
-      ctx.fillStyle = '#1c1917';
-      ctx.font = `600 15px ${FONT}`;
-      row.topicLines.forEach((line, lIdx) => {
-        ctx.fillText(line, PAD + 135, ly + 28 + lIdx * 21);
-      });
-
-      const mc = markColors[row.item.markKey] || markColors.present;
-      const pillX = PAD + 590;
-      const pillY = ly + 10;
-      const pillW = INNER_W - 606;
-      const pillH = 28;
-
-      drawRoundRect(ctx, pillX, pillY, pillW, pillH, 10);
-      ctx.fillStyle = mc.bg;
-      ctx.fill();
-      ctx.strokeStyle = mc.border;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-
-      ctx.fillStyle = mc.text;
-      ctx.font = `700 12px ${FONT}`;
-      ctx.fillText(
-        `${row.item.markCfg.symbol} ${row.item.markCfg.short}`,
-        pillX + 10,
-        pillY + 18
-      );
-
-      ly += row.rowH;
-    });
-    y += lessonsTableH;
-  }
-
-  y += 24;
-
-  drawRoundRect(ctx, PAD, y, INNER_W, 52, 14);
-  ctx.fillStyle = '#f5f5f4';
-  ctx.fill();
-
-  ctx.fillStyle = '#57534e';
-  ctx.font = `600 12px ${FONT}`;
-  ctx.fillText(
-    'Правила учёта:   ✓ Был (−1 зан.)   ·   × Пропуск без справки (−1 зан.)   ·   Б Болезнь со справкой (сохраняется)   ·   О Отмена студией (сохраняется)',
-    PAD + 18,
-    y + 30
-  );
-
-  return canvas.toDataURL('image/jpeg', 0.94);
-}
-
-// ============================================================================
-// 5. РАЗДЕЛ «ИНДИВИДУАЛЬНАЯ ИСТОРИЯ УЧЕНИКА»
-// ============================================================================
-
+/* ============================================================================
+   5. РАЗДЕЛ «ИСТОРИЯ УЧЕНИКА» + ГЕНЕРАЦИЯ ОТЧЁТА В JPG
+   ============================================================================ */
 function StudentHistorySection({
   studioName,
+  groups,
   students,
+  lessons,
+  attendance,
+  studentStatsMap,
   selectedStudentId,
   onSelectStudent,
-  groupsMap,
-  lessons,
-  studentStatsMap,
-  onOpenPayment,
-  onNotify,
+  onOpenPaymentForStudent,
+  onOpenReportModal,
+  onGoToStudents,
 }) {
-  const [reportModal, setReportModal] = useState(null);
+  const [statusFilter, setStatusFilter] = useState('all');
 
-  const sortedStudents = useMemo(
-    () =>
-      [...students].sort((a, b) => a.lastName.localeCompare(b.lastName, 'ru')),
-    [students]
-  );
+  const activeStudent = useMemo(() => {
+    if (students.length === 0) return null;
+    return students.find((s) => s.id === selectedStudentId) || students[0];
+  }, [students, selectedStudentId]);
 
-  const student = useMemo(
-    () =>
-      sortedStudents.find((s) => s.id === selectedStudentId) ||
-      sortedStudents[0] ||
-      null,
-    [sortedStudents, selectedStudentId]
-  );
+  const groupMap = useMemo(() => {
+    const m = {};
+    groups.forEach((g) => {
+      m[g.id] = g;
+    });
+    return m;
+  }, [groups]);
 
-  const stats = student ? studentStatsMap[student.id] : null;
-
-  const studentChronology = useMemo(() => {
-    if (!student) return [];
+  const timelineItems = useMemo(() => {
+    if (!activeStudent) return [];
     return lessons
-      .map((les) => {
-        const markKey = les.attendance?.[student.id] || null;
+      .filter((l) => l.groupId === activeStudent.groupId)
+      .map((l) => {
+        const statusCode = attendance[`${l.id}_${activeStudent.id}`] || null;
         return {
-          ...les,
-          markKey,
-          markCfg: markKey ? MARKS_CONFIG[markKey] : null,
+          lesson: l,
+          statusCode,
+          statusInfo: statusCode ? ATTENDANCE_STATUS[statusCode] : null,
         };
       })
-      .filter((les) => les.markKey !== null)
-      .sort((a, b) => a.date.localeCompare(b.date));
-  }, [student, lessons]);
+      .filter((item) => {
+        if (statusFilter === 'all') return true;
+        return item.statusCode === statusFilter;
+      })
+      .sort((a, b) => (b.lesson.date || '').localeCompare(a.lesson.date || ''));
+  }, [activeStudent, lessons, attendance, statusFilter]);
 
-  const handleCreateJpgReport = () => {
-    if (!student || !stats) return;
-    const grp = groupsMap[student.groupId];
-    const dataUrl = generateStudentReportJpg({
-      studioName,
-      student,
-      group: grp,
-      stats,
-      chronology: studentChronology,
-    });
-    const safeLast = student.lastName.replace(/\s+/g, '_');
-    const safeFirst = student.firstName.replace(/\s+/g, '_');
-    const fileName = `Отчёт_${safeLast}_${safeFirst}_${getTodayISO()}.jpg`;
-
-    setReportModal({ dataUrl, fileName });
-    if (onNotify) {
-      onNotify('Отчёт в формате JPG сформирован');
-    }
-  };
-
-  const handleShareJpgReport = async () => {
-    if (!reportModal || !student) return;
-    try {
-      const response = await fetch(reportModal.dataUrl);
-      const blob = await response.blob();
-      const file = new File([blob], reportModal.fileName, {
-        type: 'image/jpeg',
-      });
-
-      if (
-        navigator.share &&
-        typeof navigator.canShare === 'function' &&
-        navigator.canShare({ files: [file] })
-      ) {
-        await navigator.share({
-          title: `Отчёт: ${student.lastName} ${student.firstName}`,
-          text: `Студия «${studioName}» — отчёт об оплате и посещаемости`,
-          files: [file],
-        });
-      } else if (onNotify) {
-        onNotify('Нажмите «Скачать JPG» или удерживайте картинку для отправки');
-      }
-    } catch {
-      // Отмена отправки пользователем
-    }
-  };
-
-  if (!student || !stats) {
+  if (!activeStudent) {
     return (
-      <div className="bg-white rounded-2xl sm:rounded-3xl p-10 text-center border border-stone-200 text-stone-500">
-        Добавьте хотя бы одного ученика, чтобы открыть индивидуальную карточку.
+      <div className="bg-white rounded-3xl border border-stone-200 p-8 text-center space-y-3 max-w-md mx-auto">
+        <p className="text-sm text-stone-600">Пока нет ни одного ученика в журнале.</p>
+        <button
+          type="button"
+          onClick={onGoToStudents}
+          className="min-h-[44px] px-4 py-2 rounded-2xl bg-stone-900 text-white text-sm font-semibold"
+        >
+          Перейти к добавлению учеников
+        </button>
       </div>
     );
   }
 
-  const grp = groupsMap[student.groupId];
+  const grp = groupMap[activeStudent.groupId];
+  const stats = studentStatsMap[activeStudent.id] || {
+    paidLessons: 0,
+    totalPaidMoney: 0,
+    attendedCount: 0,
+    unexcusedCount: 0,
+    sickCount: 0,
+    cancelledCount: 0,
+    usedLessons: 0,
+    remainingLessons: 0,
+    paymentsList: [],
+  };
+
+  // Генерация сводки об оплатах и посещаемости в формате JPG
+  const handleCreateJpgReport = () => {
+    const allLessonsForStudent = lessons
+      .filter((l) => l.groupId === activeStudent.groupId)
+      .map((l) => {
+        const code = attendance[`${l.id}_${activeStudent.id}`] || null;
+        return {
+          date: formatDateRu(l.date),
+          topic: l.topic || 'Занятие по программе',
+          statusText: code ? `${ATTENDANCE_STATUS[code].symbol} ${ATTENDANCE_STATUS[code].shortLabel}` : '—',
+          code,
+        };
+      })
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .slice(0, 18);
+
+    const recentPayments = stats.paymentsList.slice(0, 6);
+
+    const scale = 2;
+    const width = 760;
+    const headerHeight = 250;
+    const statsHeight = 140;
+    const paymentsHeight = 75 + Math.max(1, recentPayments.length) * 38;
+    const lessonsHeight = 90 + Math.max(1, allLessonsForStudent.length) * 42;
+    const footerHeight = 60;
+    const totalHeight = headerHeight + statsHeight + paymentsHeight + lessonsHeight + footerHeight;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width * scale;
+    canvas.height = totalHeight * scale;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.scale(scale, scale);
+
+    // Фон
+    ctx.fillStyle = '#FAF7F2';
+    ctx.fillRect(0, 0, width, totalHeight);
+
+    // Верхняя шапка
+    ctx.fillStyle = '#1C1917';
+    ctx.fillRect(0, 0, width, 118);
+
+    ctx.fillStyle = '#F59E0B';
+    ctx.font = 'bold 15px sans-serif';
+    ctx.fillText(`ХУДОЖЕСТВЕННАЯ СТУДИЯ «${studioName.toUpperCase()}»`, 36, 42);
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 26px sans-serif';
+    ctx.fillText(`${activeStudent.lastName} ${activeStudent.firstName}`, 36, 78);
+
+    ctx.fillStyle = '#D6D3D1';
+    ctx.font = '14px sans-serif';
+    ctx.fillText(
+      `Группа: ${grp ? grp.name : '—'}   ·   Отчёт сформирован: ${formatDateRu(getTodayISO())}`,
+      36,
+      102
+    );
+
+    // Карточка остатка занятий
+    const rem = stats.remainingLessons;
+    ctx.fillStyle = rem <= 0 ? '#FFE4E6' : rem <= 2 ? '#FEF3C7' : '#DCFCE7';
+    ctx.beginPath();
+    ctx.roundRect(36, 138, width - 72, 92, 16);
+    ctx.fill();
+
+    ctx.fillStyle = rem <= 0 ? '#9F1239' : rem <= 2 ? '#92400E' : '#166534';
+    ctx.font = 'bold 13px sans-serif';
+    ctx.fillText('ОСТАТОК ЗАНЯТИЙ ПО АБОНЕМЕНТУ (БЕССРОЧНЫЙ)', 58, 166);
+
+    ctx.font = 'bold 38px sans-serif';
+    ctx.fillText(`${rem} зан.`, 58, 210);
+
+    ctx.font = '14px sans-serif';
+    ctx.fillText(
+      `Оплачено: ${stats.paidLessons} зан.  |  Использовано: ${stats.usedLessons} зан.`,
+      240,
+      204
+    );
+
+    // Сводные блоки статистики
+    let y = 250;
+    const boxW = (width - 72 - 24) / 3;
+    const statBoxes = [
+      { title: 'ОПЛАЧЕНО ВСЕГО', val: `${stats.paidLessons} зан.`, sub: formatMoney(stats.totalPaidMoney) },
+      { title: 'ПОСЕЩЕНИЯ И ПРОПУСКИ', val: `${stats.usedLessons} зан.`, sub: `✓ ${stats.attendedCount}   ·   × ${stats.unexcusedCount}` },
+      { title: 'СОХРАНЕНО (СПРАВКА / ОТМЕНА)', val: `${stats.sickCount + stats.cancelledCount} зан.`, sub: `Б ${stats.sickCount}   ·   О ${stats.cancelledCount}` },
+    ];
+
+    statBoxes.forEach((b, idx) => {
+      const bx = 36 + idx * (boxW + 12);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.roundRect(bx, y, boxW, 110, 14);
+      ctx.fill();
+      ctx.strokeStyle = '#E7E5E4';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.fillStyle = '#78716C';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.fillText(b.title, bx + 16, y + 28);
+
+      ctx.fillStyle = '#1C1917';
+      ctx.font = 'bold 22px sans-serif';
+      ctx.fillText(b.val, bx + 16, y + 62);
+
+      ctx.fillStyle = '#57534E';
+      ctx.font = '13px sans-serif';
+      ctx.fillText(b.sub, bx + 16, y + 88);
+    });
+
+    // Блок истории оплат
+    y += 134;
+    ctx.fillStyle = '#1C1917';
+    ctx.font = 'bold 17px sans-serif';
+    ctx.fillText('История оплат и абонементов', 36, y + 16);
+    y += 32;
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.roundRect(36, y, width - 72, Math.max(1, recentPayments.length) * 38 + 16, 14);
+    ctx.fill();
+    ctx.strokeStyle = '#E7E5E4';
+    ctx.stroke();
+
+    if (recentPayments.length === 0) {
+      ctx.fillStyle = '#78716C';
+      ctx.font = '14px sans-serif';
+      ctx.fillText('Оплаты ещё не вносились', 54, y + 32);
+      y += 54;
+    } else {
+      recentPayments.forEach((p, idx) => {
+        const rowY = y + 30 + idx * 38;
+        ctx.fillStyle = '#44403C';
+        ctx.font = '14px sans-serif';
+        ctx.fillText(formatDateRu(p.date), 54, rowY);
+
+        ctx.fillStyle = '#15803D';
+        ctx.font = 'bold 14px sans-serif';
+        ctx.fillText(`+${p.lessonsCount} зан.`, 180, rowY);
+
+        ctx.fillStyle = '#1C1917';
+        ctx.font = 'bold 14px sans-serif';
+        ctx.fillText(formatMoney(p.amount), 300, rowY);
+
+        if (p.comment) {
+          ctx.fillStyle = '#78716C';
+          ctx.font = '13px sans-serif';
+          ctx.fillText(String(p.comment).slice(0, 32), 460, rowY);
+        }
+      });
+      y += recentPayments.length * 38 + 26;
+    }
+
+    // Блок посещаемости и тем занятий
+    y += 18;
+    ctx.fillStyle = '#1C1917';
+    ctx.font = 'bold 17px sans-serif';
+    ctx.fillText('Посещаемость и темы занятий', 36, y + 16);
+    y += 32;
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.roundRect(36, y, width - 72, Math.max(1, allLessonsForStudent.length) * 42 + 16, 14);
+    ctx.fill();
+    ctx.strokeStyle = '#E7E5E4';
+    ctx.stroke();
+
+    if (allLessonsForStudent.length === 0) {
+      ctx.fillStyle = '#78716C';
+      ctx.font = '14px sans-serif';
+      ctx.fillText('Занятия по группе ещё не проводились', 54, y + 34);
+    } else {
+      allLessonsForStudent.forEach((item, idx) => {
+        const rowY = y + 32 + idx * 42;
+        if (idx > 0) {
+          ctx.strokeStyle = '#F5F5F4';
+          ctx.beginPath();
+          ctx.moveTo(50, rowY - 24);
+          ctx.lineTo(width - 50, rowY - 24);
+          ctx.stroke();
+        }
+
+        ctx.fillStyle = '#57534E';
+        ctx.font = 'bold 13px sans-serif';
+        ctx.fillText(item.date, 54, rowY);
+
+        ctx.fillStyle = '#1C1917';
+        ctx.font = '14px sans-serif';
+        ctx.fillText(String(item.topic).slice(0, 42), 160, rowY);
+
+        ctx.fillStyle =
+          item.code === 'present'
+            ? '#15803D'
+            : item.code === 'absent'
+            ? '#BE123C'
+            : item.code === 'sick'
+            ? '#B45309'
+            : '#475569';
+        ctx.font = 'bold 13px sans-serif';
+        ctx.fillText(item.statusText, width - 175, rowY);
+      });
+    }
+
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+    const fileName = `otchet_${activeStudent.lastName}_${activeStudent.firstName}_${getTodayISO()}.jpg`;
+
+    onOpenReportModal({
+      dataUrl,
+      fileName,
+      studentName: `${activeStudent.lastName} ${activeStudent.firstName}`,
+    });
+  };
 
   return (
-    <div className="space-y-3 sm:space-y-4">
-      <div className="bg-white rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 border border-stone-200/80 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-2.5">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2 flex-1">
-          <label className="text-[11px] font-bold uppercase tracking-wider text-stone-500 whitespace-nowrap">
+    <div className="space-y-4">
+      {/* Выбор ученика и кнопки */}
+      <div className="bg-white rounded-2xl border border-stone-200 p-3.5 sm:p-4 space-y-3 shadow-2xs">
+        <div>
+          <label className="block text-[11px] font-bold uppercase tracking-wider text-stone-500 mb-1.5">
             Карточка ученика:
           </label>
           <select
-            value={student.id}
+            value={activeStudent.id}
             onChange={(e) => onSelectStudent(e.target.value)}
-            className="min-h-[42px] px-3.5 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm font-bold text-stone-900 sm:min-w-[260px]"
+            className="w-full min-h-[46px] px-3.5 py-2 rounded-2xl border border-stone-300 bg-stone-50 font-bold text-stone-900 text-base"
           >
-            {sortedStudents.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.lastName} {s.firstName} (
-                {groupsMap[s.groupId]?.name || 'Без группы'})
-              </option>
-            ))}
+            {students.map((st) => {
+              const g = groupMap[st.groupId];
+              return (
+                <option key={st.id} value={st.id}>
+                  {st.lastName} {st.firstName} {g ? `(${g.name})` : ''}
+                </option>
+              );
+            })}
           </select>
         </div>
 
-        <div className="grid grid-cols-2 sm:flex items-center gap-2">
+        <div className="grid grid-cols-2 gap-2.5">
           <button
             type="button"
-            onClick={() => onOpenPayment(student.id)}
-            className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold cursor-pointer"
+            onClick={() => onOpenPaymentForStudent(activeStudent.id)}
+            className="min-h-[46px] px-3.5 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm flex items-center justify-center gap-1.5"
           >
             <Plus className="w-4 h-4" />
             <span>Оплата</span>
           </button>
+
           <button
             type="button"
             onClick={handleCreateJpgReport}
-            className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs sm:text-sm font-bold shadow-xs cursor-pointer"
+            className="min-h-[46px] px-3.5 py-2.5 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white font-semibold text-sm flex items-center justify-center gap-1.5 shadow-2xs"
           >
-            <FileImage className="w-4 h-4 shrink-0" />
+            <FileText className="w-4 h-4" />
             <span>Создать отчёт</span>
           </button>
         </div>
       </div>
 
-      <div className="bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-7 border border-stone-200/90 shadow-2xs space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 pb-4 border-b border-stone-200">
-          <div>
-            <div className="text-[11px] font-bold uppercase tracking-wider text-amber-700">
-              Студия «{studioName}» · Индивидуальный учёт
-            </div>
-            <h2 className="text-xl sm:text-3xl font-extrabold text-stone-900 mt-0.5">
-              {student.lastName} {student.firstName}
-            </h2>
-            <div className="flex flex-wrap items-center gap-2 mt-1.5 text-xs sm:text-sm text-stone-600">
+      {/* Индивидуальная карточка сводки */}
+      <div className="bg-white rounded-3xl border border-stone-200 p-4 sm:p-6 space-y-4 shadow-2xs">
+        <div className="text-center space-y-1">
+          <div className="text-xs font-extrabold uppercase tracking-wider text-amber-700">
+            Студия «{studioName}» · Индивидуальный учёт
+          </div>
+          <h2 className="text-xl sm:text-2xl font-extrabold text-stone-900">
+            {activeStudent.lastName} {activeStudent.firstName}
+          </h2>
+          <div className="text-xs sm:text-sm text-stone-600 flex items-center justify-center gap-2 flex-wrap">
+            {grp && (
               <span className="px-2.5 py-0.5 rounded-lg bg-stone-100 font-semibold text-stone-800">
-                {grp ? grp.name : 'Группа не указана'}
+                {grp.name}
               </span>
-              {student.parentContact && <span>· {student.parentContact}</span>}
-            </div>
-            {student.note && (
-              <p className="text-xs text-stone-500 mt-2 bg-stone-50 px-3 py-2 rounded-xl border border-stone-100 inline-block">
-                Заметка педагога: {student.note}
-              </p>
             )}
+            {activeStudent.phone && <span>· {activeStudent.phone}</span>}
+            {activeStudent.parentName && <span>({activeStudent.parentName})</span>}
           </div>
-
-          <div
-            className={`px-4 py-3 rounded-2xl border text-center sm:min-w-[165px] ${
-              stats.balance <= 0
-                ? 'bg-rose-50 border-rose-200 text-rose-800'
-                : 'bg-emerald-50 border-emerald-200 text-emerald-800'
-            }`}
-          >
-            <div className="text-[11px] font-bold uppercase">Остаток занятий</div>
-            <div className="text-2xl sm:text-3xl font-black mt-0.5">{stats.balance}</div>
-            <div className="text-[11px] opacity-80">Бессрочный абонемент</div>
-          </div>
+          {activeStudent.notes && (
+            <p className="text-xs text-stone-500 pt-1">{activeStudent.notes}</p>
+          )}
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          <div className="p-3 rounded-2xl bg-stone-50 border border-stone-200/70">
+        {/* Остаток занятий */}
+        <div
+          className={`rounded-2xl border p-4 text-center ${
+            stats.remainingLessons <= 0
+              ? 'bg-rose-50 border-rose-200 text-rose-900'
+              : stats.remainingLessons <= 2
+              ? 'bg-amber-50 border-amber-200 text-amber-900'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+          }`}
+        >
+          <div className="text-xs font-bold uppercase tracking-wider opacity-80">
+            Остаток занятий
+          </div>
+          <div className="text-3xl sm:text-4xl font-extrabold my-1">{stats.remainingLessons}</div>
+          <div className="text-xs opacity-80">Бессрочный абонемент</div>
+        </div>
+
+        {/* Счётчики */}
+        <div className="grid grid-cols-3 gap-2 text-center">
+          <div className="bg-stone-50 rounded-2xl p-3 border border-stone-200/80">
             <div className="text-[11px] text-stone-500">Оплачено всего</div>
-            <div className="text-lg sm:text-xl font-extrabold text-stone-900 mt-0.5">
-              {stats.totalPaid} зан.
+            <div className="text-base sm:text-lg font-extrabold text-stone-900 mt-0.5">
+              {stats.paidLessons} зан.
             </div>
-            <div className="text-xs font-semibold text-emerald-700 mt-0.5">
-              {formatSum(stats.totalMoney)}
+            <div className="text-[11px] font-semibold text-emerald-700 mt-0.5">
+              {formatMoney(stats.totalPaidMoney)}
             </div>
           </div>
 
-          <div className="p-3 rounded-2xl bg-stone-50 border border-stone-200/70">
+          <div className="bg-stone-50 rounded-2xl p-3 border border-stone-200/80">
             <div className="text-[11px] text-stone-500">Использовано</div>
-            <div className="text-lg sm:text-xl font-extrabold text-stone-900 mt-0.5">
-              {stats.usedCount} зан.
+            <div className="text-base sm:text-lg font-extrabold text-stone-900 mt-0.5">
+              {stats.usedLessons} зан.
             </div>
-            <div className="text-[11px] text-stone-500 mt-0.5">
-              ✓ {stats.presentCount} · × {stats.absentUnexcusedCount}
+            <div className="text-[11px] text-stone-600 mt-0.5">
+              ✓ {stats.attendedCount} · × {stats.unexcusedCount}
             </div>
           </div>
 
-          <div className="p-3 rounded-2xl bg-stone-50 border border-stone-200/70">
+          <div className="bg-stone-50 rounded-2xl p-3 border border-stone-200/80">
             <div className="text-[11px] text-stone-500">Сохранено</div>
-            <div className="text-lg sm:text-xl font-extrabold text-amber-700 mt-0.5">
-              {stats.savedCount} зан.
+            <div className="text-base sm:text-lg font-extrabold text-stone-900 mt-0.5">
+              {stats.sickCount + stats.cancelledCount} зан.
             </div>
-            <div className="text-[11px] text-stone-500 mt-0.5">
+            <div className="text-[11px] text-stone-600 mt-0.5">
               Б {stats.sickCount} · О {stats.cancelledCount}
             </div>
           </div>
-
-          <div className="p-3 rounded-2xl bg-stone-50 border border-stone-200/70">
-            <div className="text-[11px] text-stone-500">Посл. оплата</div>
-            <div className="text-sm sm:text-base font-extrabold text-stone-900 mt-1">
-              {formatDateFull(stats.lastPaymentDate)}
-            </div>
-            <div className="text-[11px] text-stone-500 mt-0.5">
-              Покупок: {stats.payments.length}
-            </div>
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          <h3 className="text-sm sm:text-base font-extrabold text-stone-900">
-            История оплат и абонементов
-          </h3>
-          {stats.payments.length === 0 ? (
-            <p className="text-xs text-stone-500">
-              Оплат пока не зарегистрировано.
-            </p>
-          ) : (
-            <>
-              {/* Мобильный список оплат */}
-              <div className="sm:hidden space-y-2">
-                {stats.payments.map((p) => (
-                  <div
-                    key={p.id}
-                    className="p-3 rounded-2xl bg-stone-50 border border-stone-200/80 flex items-center justify-between gap-2"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-stone-800">
-                        {formatDateFull(p.date)} · {formatSum(p.amount)}
-                      </div>
-                      {p.comment && (
-                        <div className="text-[11px] text-stone-500 truncate">
-                          {p.comment}
-                        </div>
-                      )}
-                    </div>
-                    <span className="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 text-xs font-extrabold shrink-0">
-                      +{p.lessonsCount} зан.
-                    </span>
-                  </div>
-                ))}
-              </div>
-
-              {/* Таблица на широких экранах */}
-              <div className="hidden sm:block overflow-x-auto rounded-2xl border border-stone-200">
-                <table className="w-full text-left border-collapse text-sm">
-                  <thead>
-                    <tr className="bg-stone-50 border-b border-stone-200 text-stone-600 font-bold">
-                      <th className="px-3.5 py-2.5">Дата</th>
-                      <th className="px-3.5 py-2.5">Занятий</th>
-                      <th className="px-3.5 py-2.5">Сумма</th>
-                      <th className="px-3.5 py-2.5">Комментарий</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-stone-100">
-                    {stats.payments.map((p) => (
-                      <tr key={p.id}>
-                        <td className="px-3.5 py-2.5 font-medium whitespace-nowrap">
-                          {formatDateFull(p.date)}
-                        </td>
-                        <td className="px-3.5 py-2.5 font-bold text-emerald-700 whitespace-nowrap">
-                          +{p.lessonsCount} зан.
-                        </td>
-                        <td className="px-3.5 py-2.5 font-bold whitespace-nowrap">
-                          {formatSum(p.amount)}
-                        </td>
-                        <td className="px-3.5 py-2.5 text-stone-500">
-                          {p.comment || '—'}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )}
-        </div>
-
-        <div className="space-y-2">
-          <h3 className="text-sm sm:text-base font-extrabold text-stone-900">
-            Хронология занятий и тем ({studentChronology.length})
-          </h3>
-          {studentChronology.length === 0 ? (
-            <p className="text-xs text-stone-500">
-              Отметок о занятиях пока нет.
-            </p>
-          ) : (
-            <>
-              {/* Мобильный список занятий для iPhone 12 */}
-              <div className="sm:hidden space-y-2">
-                {studentChronology.map((item) => (
-                  <div
-                    key={item.id}
-                    className="p-3 rounded-2xl bg-stone-50 border border-stone-200/80 space-y-1.5"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-extrabold text-stone-700">
-                        {formatDateFull(item.date)}
-                      </span>
-                      <span
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-bold ${item.markCfg.badgeBg}`}
-                      >
-                        <span>{item.markCfg.symbol}</span>
-                        <span>{item.markCfg.short}</span>
-                      </span>
-                    </div>
-                    <div className="text-sm font-bold text-stone-900">
-                      {item.topic}
-                    </div>
-                    {item.materials && (
-                      <div className="text-[11px] text-stone-500">
-                        Материалы: {item.materials}
-                      </div>
-                    )}
-                    {item.notes && (
-                      <div className="text-[11px] text-amber-800">
-                        Заметка: {item.notes}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-
-              {/* Таблица на широких экранах */}
-              <div className="hidden sm:block overflow-x-auto rounded-2xl border border-stone-200">
-                <table className="w-full text-left border-collapse text-sm">
-                  <thead>
-                    <tr className="bg-stone-50 border-b border-stone-200 text-stone-600 font-bold">
-                      <th className="px-3.5 py-2.5">Дата</th>
-                      <th className="px-3.5 py-2.5">Тема занятия</th>
-                      <th className="px-3.5 py-2.5">Отметка</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-stone-100">
-                    {studentChronology.map((item) => (
-                      <tr key={item.id}>
-                        <td className="px-3.5 py-2.5 font-bold text-stone-700 whitespace-nowrap align-top">
-                          {formatDateFull(item.date)}
-                        </td>
-                        <td className="px-3.5 py-2.5 align-top">
-                          <div className="font-semibold text-stone-900">
-                            {item.topic}
-                          </div>
-                          {item.materials && (
-                            <div className="text-[11px] text-stone-500 mt-0.5">
-                              Материалы: {item.materials}
-                            </div>
-                          )}
-                          {item.notes && (
-                            <div className="text-[11px] text-amber-800 mt-0.5">
-                              Заметка: {item.notes}
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-3.5 py-2.5 whitespace-nowrap align-top">
-                          <span
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-xs font-bold ${item.markCfg.badgeBg}`}
-                          >
-                            <span>{item.markCfg.symbol}</span>
-                            <span>{item.markCfg.short}</span>
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )}
         </div>
       </div>
 
-      {/* МОДАЛЬНОЕ ОКНО ПРЕДПРОСМОТРА И СКАЧИВАНИЯ JPG-ОТЧЁТА */}
-      {reportModal && (
-        <div className="fixed inset-0 z-50 bg-stone-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-5">
-          <div className="bg-white rounded-t-3xl sm:rounded-3xl max-w-2xl w-full p-4 pb-[max(1.1rem,env(safe-area-inset-bottom))] sm:p-6 shadow-2xl border border-stone-200 flex flex-col max-h-[92vh] animate-sheet-up">
-            <div className="w-10 h-1 rounded-full bg-stone-300 mx-auto mb-2 sm:hidden" />
-            <div className="flex items-center justify-between pb-2.5 border-b border-stone-100 shrink-0">
-              <div>
-                <h3 className="text-base sm:text-lg font-extrabold text-stone-900">
-                  Готовый отчёт для родителя (JPG)
-                </h3>
-                <p className="text-xs text-stone-500">
-                  Скачайте картинку или отправьте её в мессенджер
-                </p>
+      {/* История оплат ученика */}
+      <div className="bg-white rounded-3xl border border-stone-200 p-4 sm:p-5 space-y-3 shadow-2xs">
+        <h3 className="font-bold text-base text-stone-900">
+          История оплат ({stats.paymentsList.length})
+        </h3>
+
+        {stats.paymentsList.length === 0 ? (
+          <p className="text-xs text-stone-500">Оплаты для этого ученика ещё не оформлялись.</p>
+        ) : (
+          <div className="space-y-2">
+            {stats.paymentsList.map((p) => (
+              <div
+                key={p.id}
+                className="flex items-center justify-between gap-2 p-3 rounded-2xl bg-stone-50 border border-stone-100 text-xs sm:text-sm"
+              >
+                <div>
+                  <div className="font-bold text-stone-900">
+                    {formatDateRu(p.date)} · +{p.lessonsCount} зан.
+                  </div>
+                  {p.comment && <div className="text-stone-500 text-xs mt-0.5">{p.comment}</div>}
+                </div>
+                <div className="font-extrabold text-emerald-700 whitespace-nowrap">
+                  {formatMoney(p.amount)}
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setReportModal(null)}
-                className="w-9 h-9 rounded-xl hover:bg-stone-100 text-stone-500 flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="my-3 overflow-y-auto rounded-2xl border border-stone-200 bg-stone-100 p-2 sm:p-3 flex-1">
-              <img
-                src={reportModal.dataUrl}
-                alt={`Отчёт: ${student.lastName} ${student.firstName}`}
-                className="w-full h-auto rounded-xl shadow-sm block"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 sm:flex sm:items-center sm:justify-end gap-2 pt-2 border-t border-stone-100 shrink-0">
-              <button
-                type="button"
-                onClick={handleShareJpgReport}
-                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs sm:text-sm font-bold cursor-pointer"
-              >
-                <Share2 className="w-4 h-4" />
-                <span>Отправить</span>
-              </button>
-              <a
-                href={reportModal.dataUrl}
-                download={reportModal.fileName}
-                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold shadow-xs cursor-pointer"
-              >
-                <Download className="w-4 h-4" />
-                <span>Скачать JPG</span>
-              </a>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ============================================================================
-// МОДАЛЬНЫЕ ОКНА (BOTTOM SHEETS НА IPHONE 12 + МОДАЛКИ НА ПК)
-// ============================================================================
-
-function BackupDataModal({
-  studioName,
-  groups,
-  students,
-  lessons,
-  payments,
-  onClose,
-  onRestore,
-  onNotify,
-}) {
-  const fileInputRef = useRef(null);
-  const [error, setError] = useState('');
-
-  const handleExportJson = () => {
-    const payload = {
-      app: 'StudioJournal',
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      studioName,
-      groups,
-      students,
-      lessons,
-      payments,
-    };
-    const jsonString = JSON.stringify(payload, null, 2);
-    const blob = new Blob([jsonString], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Журнал_${studioName.replace(/\s+/g, '_')}_${getTodayISO()}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    if (onNotify) {
-      onNotify('Резервная копия сохранена на устройство');
-    }
-  };
-
-  const handleImportJson = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setError('');
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const parsed = JSON.parse(String(reader.result || ''));
-        if (!parsed || typeof parsed !== 'object') {
-          throw new Error('Неверный формат файла');
-        }
-        onRestore(parsed);
-      } catch {
-        setError('Не удалось прочитать файл резервной копии. Проверьте формат .json.');
-      }
-    };
-    reader.readAsText(file);
-  };
-
-  return (
-    <div className="fixed inset-0 z-50 bg-stone-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-6 shadow-2xl border border-stone-200 space-y-4 animate-sheet-up">
-        <div className="w-10 h-1 rounded-full bg-stone-300 mx-auto sm:hidden" />
-        <div className="flex items-center justify-between pb-2 border-b border-stone-100">
-          <div className="flex items-center gap-2">
-            <Database className="w-5 h-5 text-amber-600" />
-            <h3 className="text-lg font-extrabold text-stone-900">
-              Сохранение данных
-            </h3>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-9 h-9 rounded-xl hover:bg-stone-100 text-stone-500 flex items-center justify-center cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-1">
-          <div className="font-bold">✓ Автосохранение включено</div>
-          <p className="text-emerald-800">
-            Все группы, ученики, отметки и оплаты автоматически сохраняются в
-            памяти этого браузера и не пропадают при закрытии страницы.
-          </p>
-        </div>
-
-        <div className="p-3.5 rounded-2xl bg-stone-50 border border-stone-200/80 text-xs text-stone-600 space-y-1">
-          <div className="font-bold text-stone-800">
-            Перенос между телефоном и компьютером
-          </div>
-          <p>
-            Поскольку данные хранятся локально в браузере текущего устройства,
-            раз в неделю скачивайте резервную копию — её можно переслать себе в
-            Telegram и загрузить на другом устройстве.
-          </p>
-          <div className="pt-1 font-semibold text-stone-700">
-            Сейчас в базе: {groups.length} гр., {students.length} уч.,{' '}
-            {lessons.length} зан., {payments.length} оплат.
-          </div>
-        </div>
-
-        {error && (
-          <div className="p-3 rounded-xl bg-rose-50 text-rose-700 text-xs font-semibold">
-            {error}
+            ))}
           </div>
         )}
+      </div>
 
-        <div className="space-y-2 pt-1">
-          <button
-            type="button"
-            onClick={handleExportJson}
-            className="w-full min-h-[46px] py-3 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+      {/* Хронология занятий и тем */}
+      <div className="bg-white rounded-3xl border border-stone-200 p-4 sm:p-5 space-y-3 shadow-2xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-bold text-base text-stone-900">Хронология занятий и тем</h3>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="min-h-[38px] px-3 py-1 rounded-xl border border-stone-200 bg-stone-50 text-xs font-semibold"
           >
-            <Download className="w-4 h-4" />
-            <span>Скачать резервную копию (.json)</span>
-          </button>
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".json,application/json"
-            onChange={handleImportJson}
-            className="hidden"
-          />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="w-full min-h-[46px] py-3 px-4 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
-          >
-            <Upload className="w-4 h-4" />
-            <span>Загрузить из файла (.json)</span>
-          </button>
+            <option value="all">Все отметки</option>
+            <option value="present">✓ Был</option>
+            <option value="absent">× Пропуск без справки</option>
+            <option value="sick">Б Болезнь (сохранено)</option>
+            <option value="cancelled">О Отмена преподавателем</option>
+          </select>
         </div>
+
+        {timelineItems.length === 0 ? (
+          <p className="text-xs text-stone-500">Занятия по выбранному фильтру отсутствуют.</p>
+        ) : (
+          <div className="divide-y divide-stone-100">
+            {timelineItems.map(({ lesson, statusInfo }) => (
+              <div key={lesson.id} className="py-3 flex items-start justify-between gap-3">
+                <div className="space-y-0.5 min-w-0">
+                  <div className="text-xs font-bold text-stone-500">
+                    {formatDateRu(lesson.date)}
+                  </div>
+                  <div className="font-semibold text-sm text-stone-900">
+                    {lesson.topic || 'Занятие по программе'}
+                  </div>
+                  {(lesson.technique || lesson.materials) && (
+                    <div className="text-xs text-stone-500">
+                      {[lesson.technique, lesson.materials].filter(Boolean).join(' · ')}
+                    </div>
+                  )}
+                  {lesson.notes && (
+                    <div className="text-xs text-stone-400 italic">{lesson.notes}</div>
+                  )}
+                </div>
+
+                <div className="shrink-0">
+                  {statusInfo ? (
+                    <span
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border text-xs font-bold ${statusInfo.badgeClass}`}
+                    >
+                      <span>{statusInfo.symbol}</span>
+                      <span>{statusInfo.shortLabel}</span>
+                    </span>
+                  ) : (
+                    <span className="inline-block px-2.5 py-1 rounded-xl bg-stone-100 text-stone-500 text-xs">
+                      Нет отметки
+                    </span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
-function LessonFormModal({
-  groups,
-  initialLesson,
-  defaultGroupId,
-  onClose,
-  onSave,
-}) {
-  const [date, setDate] = useState(initialLesson?.date || getTodayISO());
-  const [groupId, setGroupId] = useState(
-    initialLesson?.groupId || defaultGroupId || groups[0]?.id || ''
-  );
-  const [topic, setTopic] = useState(initialLesson?.topic || '');
-  const [materials, setMaterials] = useState(initialLesson?.materials || '');
-  const [technique, setTechnique] = useState(initialLesson?.technique || '');
-  const [notes, setNotes] = useState(initialLesson?.notes || '');
-  const [error, setError] = useState('');
+/* ============================================================================
+   МОДАЛЬНЫЕ ОКНА И НИЖНИЕ ШТОРКИ (BOTTOM SHEETS)
+   ============================================================================ */
+
+function LessonFormModal({ groups, lesson, onClose, onSave, onGoToGroups }) {
+  const [date, setDate] = useState(lesson?.date || getTodayISO());
+  const [groupId, setGroupId] = useState(lesson?.groupId || groups[0]?.id || '');
+  const [topic, setTopic] = useState(lesson?.topic || '');
+  const [materials, setMaterials] = useState(lesson?.materials || '');
+  const [technique, setTechnique] = useState(lesson?.technique || '');
+  const [notes, setNotes] = useState(lesson?.notes || '');
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!date) {
-      setError('Укажите дату занятия');
-      return;
-    }
-    if (!groupId) {
-      setError('Выберите группу');
-      return;
-    }
-    if (!topic.trim()) {
-      setError('Укажите тему занятия');
-      return;
-    }
+    if (!date || !groupId) return;
     onSave({
-      ...(initialLesson || {}),
+      id: lesson?.id,
       date,
       groupId,
       topic: topic.trim(),
@@ -3413,247 +2668,373 @@ function LessonFormModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-stone-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div className="fixed inset-0 z-50 bg-stone-900/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
       <form
         onSubmit={handleSubmit}
-        className="bg-white rounded-t-3xl sm:rounded-3xl max-w-lg w-full p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-6 shadow-2xl border border-stone-200 space-y-3.5 max-h-[92vh] overflow-y-auto animate-sheet-up"
+        className="bg-white rounded-t-3xl sm:rounded-3xl max-w-lg w-full p-5 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:p-6 shadow-2xl border border-stone-200 space-y-3.5 max-h-[92vh] overflow-y-auto animate-sheet-up"
       >
         <div className="w-10 h-1 rounded-full bg-stone-300 mx-auto sm:hidden" />
         <div className="flex items-center justify-between pb-2 border-b border-stone-100">
-          <h3 className="text-lg font-extrabold text-stone-900">
-            {initialLesson ? 'Редактировать занятие' : 'Новое занятие'}
+          <h3 className="text-lg font-bold text-stone-900">
+            {lesson ? 'Редактировать занятие' : 'Новое занятие'}
           </h3>
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-9 h-9 rounded-xl hover:bg-stone-100 text-stone-500 flex items-center justify-center cursor-pointer"
-          >
+          <button type="button" onClick={onClose} className="p-2 rounded-xl text-stone-400">
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {error && (
-          <div className="p-3 rounded-xl bg-rose-50 text-rose-700 text-xs font-semibold">
-            {error}
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs font-bold text-stone-700 mb-1">
-              Дата занятия *
-            </label>
-            <input
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-bold text-stone-700 mb-1">
-              Группа *
-            </label>
-            <select
-              value={groupId}
-              onChange={(e) => setGroupId(e.target.value)}
-              className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm font-medium"
+        {groups.length === 0 ? (
+          <div className="py-4 text-center space-y-3">
+            <p className="text-sm text-stone-600">
+              Сначала нужно создать хотя бы одну группу учеников.
+            </p>
+            <button
+              type="button"
+              onClick={onGoToGroups}
+              className="min-h-[46px] px-4 py-2.5 rounded-xl bg-stone-900 text-white text-sm font-semibold"
             >
-              {groups.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name}
-                </option>
-              ))}
-            </select>
+              Создать группу
+            </button>
           </div>
-        </div>
+        ) : (
+          <>
+            <div>
+              <label className="block text-xs font-semibold text-stone-600 mb-1">
+                Дата занятия *
+              </label>
+              <input
+                type="date"
+                required
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                className="w-full min-h-[46px] px-3.5 py-2 rounded-xl border border-stone-300 bg-stone-50"
+              />
+            </div>
 
-        <div>
-          <label className="block text-xs font-bold text-stone-700 mb-1">
-            Тема занятия *
-          </label>
-          <input
-            type="text"
-            value={topic}
-            onChange={(e) => setTopic(e.target.value)}
-            placeholder="Например: Зимний лес. Рисуем гуашью"
-            className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm"
-          />
-        </div>
+            <div>
+              <label className="block text-xs font-semibold text-stone-600 mb-1">Группа *</label>
+              <select
+                required
+                value={groupId}
+                onChange={(e) => setGroupId(e.target.value)}
+                className="w-full min-h-[46px] px-3.5 py-2 rounded-xl border border-stone-300 bg-stone-50"
+              >
+                {groups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-        <div>
-          <label className="block text-xs font-bold text-stone-700 mb-1">
-            Материалы
-          </label>
-          <input
-            type="text"
-            value={materials}
-            onChange={(e) => setMaterials(e.target.value)}
-            placeholder="Гуашь, бумага А3, кисти №8 и №3"
-            className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm"
-          />
-        </div>
+            <div>
+              <label className="block text-xs font-semibold text-stone-600 mb-1">
+                Тема занятия *
+              </label>
+              <input
+                type="text"
+                required
+                value={topic}
+                onChange={(e) => setTopic(e.target.value)}
+                placeholder="Например: Зимний лес. Рисуем гуашью"
+                className="w-full min-h-[46px] px-3.5 py-2 rounded-xl border border-stone-300 bg-stone-50"
+              />
+            </div>
 
-        <div>
-          <label className="block text-xs font-bold text-stone-700 mb-1">
-            Техника выполнения
-          </label>
-          <input
-            type="text"
-            value={technique}
-            onChange={(e) => setTechnique(e.target.value)}
-            placeholder="Живопись гуашью / аппликация / пастель"
-            className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm"
-          />
-        </div>
+            <div>
+              <label className="block text-xs font-semibold text-stone-600 mb-1">Материалы</label>
+              <input
+                type="text"
+                value={materials}
+                onChange={(e) => setMaterials(e.target.value)}
+                placeholder="Гуашь, бумага А3, кисти №8 и №3"
+                className="w-full min-h-[46px] px-3.5 py-2 rounded-xl border border-stone-300 bg-stone-50"
+              />
+            </div>
 
-        <div>
-          <label className="block text-xs font-bold text-stone-700 mb-1">
-            Дополнительные заметки
-          </label>
-          <textarea
-            rows={2}
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder="Комментарии по ходу урока..."
-            className="w-full px-3.5 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm"
-          />
-        </div>
+            <div>
+              <label className="block text-xs font-semibold text-stone-600 mb-1">
+                Техника выполнения
+              </label>
+              <input
+                type="text"
+                value={technique}
+                onChange={(e) => setTechnique(e.target.value)}
+                placeholder="Живопись гуашью / аппликация / пастель"
+                className="w-full min-h-[46px] px-3.5 py-2 rounded-xl border border-stone-300 bg-stone-50"
+              />
+            </div>
 
-        <div className="grid grid-cols-2 sm:flex sm:justify-end gap-2 pt-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="min-h-[44px] px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-sm font-semibold cursor-pointer"
-          >
-            Отмена
-          </button>
-          <button
-            type="submit"
-            className="min-h-[44px] px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold cursor-pointer"
-          >
-            Сохранить
-          </button>
-        </div>
+            <div>
+              <label className="block text-xs font-semibold text-stone-600 mb-1">
+                Дополнительные заметки
+              </label>
+              <textarea
+                rows={2}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Комментарии по ходу урока..."
+                className="w-full px-3.5 py-2 rounded-xl border border-stone-300 bg-stone-50"
+              />
+            </div>
+
+            <div className="flex gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl border border-stone-300 text-stone-700 font-semibold text-sm"
+              >
+                Отмена
+              </button>
+              <button
+                type="submit"
+                className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-semibold text-sm"
+              >
+                Сохранить
+              </button>
+            </div>
+          </>
+        )}
       </form>
     </div>
   );
 }
 
-function CancelLessonModal({ lesson, groupName, onClose, onConfirm }) {
-  const [reason, setReason] = useState('Болезнь преподавателя');
-  const [reschedule, setReschedule] = useState(true);
-  const [newDate, setNewDate] = useState('');
-  const [newTopic, setNewTopic] = useState(lesson.topic);
+function LessonDetailsModal({
+  lesson,
+  group,
+  students,
+  attendance,
+  studentStatsMap,
+  onSetAttendance,
+  onEdit,
+  onOpenCancel,
+  onDelete,
+  onClose,
+}) {
+  const isCancelled = lesson.status === 'cancelled';
+
+  return (
+    <div className="fixed inset-0 z-50 bg-stone-900/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="bg-white rounded-t-3xl sm:rounded-3xl max-w-xl w-full p-5 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:p-6 shadow-2xl border border-stone-200 space-y-4 max-h-[92vh] overflow-y-auto animate-sheet-up">
+        <div className="w-10 h-1 rounded-full bg-stone-300 mx-auto sm:hidden" />
+        <div className="flex items-start justify-between gap-2 pb-2 border-b border-stone-100">
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold text-amber-700">{formatDateRu(lesson.date)}</span>
+              {group && (
+                <span className="px-2 py-0.5 rounded-md bg-stone-100 text-stone-700 text-xs font-semibold">
+                  {group.name}
+                </span>
+              )}
+            </div>
+            <h3 className="text-lg font-bold text-stone-900 mt-1">
+              {lesson.topic || 'Занятие по программе'}
+            </h3>
+          </div>
+          <button type="button" onClick={onClose} className="p-2 rounded-xl text-stone-400">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {isCancelled && (
+          <div className="p-3 rounded-2xl bg-slate-100 border border-slate-300 text-xs text-slate-700">
+            <strong>Отменено преподавателем:</strong> {lesson.cancelReason || 'Без указания причины'}
+          </div>
+        )}
+
+        <div className="space-y-2">
+          <div className="text-xs font-bold uppercase text-stone-500">
+            Отметки учеников группы ({students.length})
+          </div>
+
+          {students.length === 0 ? (
+            <p className="text-xs text-stone-500">В этой группе пока нет учеников.</p>
+          ) : (
+            <div className="space-y-2">
+              {students.map((st) => {
+                const currentCode = attendance[`${lesson.id}_${st.id}`] || null;
+                const rem = studentStatsMap[st.id]?.remainingLessons ?? 0;
+
+                return (
+                  <div
+                    key={st.id}
+                    className="p-2.5 rounded-2xl border border-stone-200 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-sm text-stone-900 truncate">
+                        {st.lastName} {st.firstName}
+                      </div>
+                      <div className="text-[11px] text-stone-500">Остаток: {rem} зан.</div>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      {Object.values(ATTENDANCE_STATUS).map((info) => {
+                        const active = currentCode === info.code;
+                        return (
+                          <button
+                            key={info.code}
+                            type="button"
+                            onClick={() =>
+                              onSetAttendance(lesson.id, st.id, active ? null : info.code)
+                            }
+                            className={`w-10 h-10 rounded-xl font-bold text-sm border transition ${
+                              active
+                                ? info.cellClass
+                                : 'bg-stone-50 text-stone-500 border-stone-200 hover:bg-stone-100'
+                            }`}
+                            title={info.label}
+                          >
+                            {info.symbol}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap gap-2 pt-2 border-t border-stone-100">
+          <button
+            type="button"
+            onClick={onEdit}
+            className="flex-1 min-h-[44px] px-3 py-2 rounded-xl border border-stone-300 text-stone-800 text-xs font-semibold"
+          >
+            Редактировать тему
+          </button>
+          {!isCancelled && (
+            <button
+              type="button"
+              onClick={onOpenCancel}
+              className="flex-1 min-h-[44px] px-3 py-2 rounded-xl bg-slate-700 text-white text-xs font-semibold flex items-center justify-center gap-1"
+            >
+              <Ban className="w-3.5 h-3.5" />
+              <span>Отменить урок</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onDelete}
+            className="min-h-[44px] px-3 py-2 rounded-xl border border-rose-200 text-rose-600 text-xs font-semibold"
+          >
+            Удалить
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CancelLessonModal({ lesson, group, onClose, onConfirm }) {
+  const [reason, setReason] = useState('');
+  const [doReschedule, setDoReschedule] = useState(true);
+  const [rescheduleDate, setRescheduleDate] = useState('');
+  const [newTopic, setNewTopic] = useState(lesson.topic || '');
 
   const handleSubmit = (e) => {
     e.preventDefault();
     onConfirm({
-      lessonId: lesson.id,
-      reason: reason.trim(),
-      reschedule,
-      newDate,
+      lesson,
+      reason,
+      rescheduleDate: doReschedule ? rescheduleDate : '',
       newTopic,
     });
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-stone-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div className="fixed inset-0 z-50 bg-stone-900/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
       <form
         onSubmit={handleSubmit}
-        className="bg-white rounded-t-3xl sm:rounded-3xl max-w-lg w-full p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-6 shadow-2xl border border-stone-200 space-y-3.5 max-h-[92vh] overflow-y-auto animate-sheet-up"
+        className="bg-white rounded-t-3xl sm:rounded-3xl max-w-lg w-full p-5 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:p-6 shadow-2xl border border-stone-200 space-y-3.5 max-h-[92vh] overflow-y-auto animate-sheet-up"
       >
         <div className="w-10 h-1 rounded-full bg-stone-300 mx-auto sm:hidden" />
         <div className="flex items-center justify-between pb-2 border-b border-stone-100">
-          <h3 className="text-lg font-extrabold text-stone-900">
-            Отмена занятия преподавателем
-          </h3>
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-9 h-9 rounded-xl hover:bg-stone-100 text-stone-500 flex items-center justify-center cursor-pointer"
-          >
+          <h3 className="text-lg font-bold text-stone-900">Отмена занятия преподавателем</h3>
+          <button type="button" onClick={onClose} className="p-2 rounded-xl text-stone-400">
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="p-3.5 rounded-2xl bg-slate-100 border border-slate-200 text-xs text-slate-700 space-y-1">
-          <div className="font-bold text-slate-900">
-            {formatDateFull(lesson.date)} · {groupName}
+        <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
+          <div>
+            <strong>Дата:</strong> {formatDateRu(lesson.date)} ·{' '}
+            <strong>Группа:</strong> {group ? group.name : '—'}
           </div>
-          <div>Тема: «{lesson.topic}»</div>
-          <div className="text-emerald-700 font-semibold pt-1">
-            ✓ Всем ученикам группы автоматически проставится «О» — остатки
-            абонементов полностью сохранятся.
+          <div>
+            Всем ученикам группы автоматически проставится отметка <strong>«О»</strong>. Занятия с
+            абонементов <strong>не списываются</strong>.
           </div>
         </div>
 
         <div>
-          <label className="block text-xs font-bold text-stone-700 mb-1">
-            Причина отмены
-          </label>
+          <label className="block text-xs font-semibold text-stone-600 mb-1">Причина отмены</label>
           <input
             type="text"
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            placeholder="Например: Болезнь преподавателя / форс-мажор"
-            className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm"
+            placeholder="Например: болезнь преподавателя / праздничный день"
+            className="w-full min-h-[46px] px-3.5 py-2 rounded-xl border border-stone-300 bg-stone-50"
           />
         </div>
 
-        <label className="min-h-[44px] flex items-center gap-2.5 p-3 rounded-2xl bg-amber-50/70 border border-amber-200 cursor-pointer">
+        <label className="flex items-center gap-2.5 pt-1 cursor-pointer">
           <input
             type="checkbox"
-            checked={reschedule}
-            onChange={(e) => setReschedule(e.target.checked)}
-            className="w-4 h-4 accent-amber-600"
+            checked={doReschedule}
+            onChange={(e) => setDoReschedule(e.target.checked)}
+            className="w-4 h-4 rounded accent-amber-600"
           />
-          <span className="text-xs sm:text-sm font-bold text-stone-800">
-            Сразу перенести занятие на новую дату
+          <span className="text-sm font-semibold text-stone-800">
+            Перенести занятие на новую дату
           </span>
         </label>
 
-        {reschedule && (
-          <div className="space-y-3 pl-2.5 border-l-2 border-amber-300">
+        {doReschedule && (
+          <div className="space-y-3 pl-1">
             <div>
-              <label className="block text-xs font-bold text-stone-700 mb-1">
-                Новая дата проведения
+              <label className="block text-xs font-semibold text-stone-600 mb-1">
+                Новая дата занятия *
               </label>
               <input
                 type="date"
-                required={reschedule}
-                value={newDate}
-                onChange={(e) => setNewDate(e.target.value)}
-                className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm"
+                required={doReschedule}
+                value={rescheduleDate}
+                onChange={(e) => setRescheduleDate(e.target.value)}
+                className="w-full min-h-[46px] px-3.5 py-2 rounded-xl border border-stone-300 bg-stone-50"
               />
             </div>
+
             <div>
-              <label className="block text-xs font-bold text-stone-700 mb-1">
-                Тема перенесённого занятия (можно изменить)
+              <label className="block text-xs font-semibold text-stone-600 mb-1">
+                Тема перенесённого занятия
               </label>
               <input
                 type="text"
                 value={newTopic}
                 onChange={(e) => setNewTopic(e.target.value)}
-                className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm"
+                className="w-full min-h-[46px] px-3.5 py-2 rounded-xl border border-stone-300 bg-stone-50"
               />
             </div>
           </div>
         )}
 
-        <div className="grid grid-cols-2 sm:flex sm:justify-end gap-2 pt-2">
+        <div className="flex gap-2.5 pt-2">
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[44px] px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-sm font-semibold cursor-pointer"
+            className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl border border-stone-300 text-stone-700 font-semibold text-sm"
           >
-            Назад
+            Отмена
           </button>
           <button
             type="submit"
-            className="min-h-[44px] px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold cursor-pointer"
+            className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white font-semibold text-sm flex items-center justify-center gap-1"
           >
-            Подтвердить
+            <span>Подтвердить</span>
+            <ArrowRight className="w-4 h-4" />
           </button>
         </div>
       </form>
@@ -3661,95 +3042,76 @@ function CancelLessonModal({ lesson, groupName, onClose, onConfirm }) {
   );
 }
 
-function StudentFormModal({ groups, initialStudent, onClose, onSave }) {
-  const [lastName, setLastName] = useState(initialStudent?.lastName || '');
-  const [firstName, setFirstName] = useState(initialStudent?.firstName || '');
-  const [groupId, setGroupId] = useState(
-    initialStudent?.groupId || groups[0]?.id || ''
-  );
-  const [parentContact, setParentContact] = useState(
-    initialStudent?.parentContact || ''
-  );
-  const [note, setNote] = useState(initialStudent?.note || '');
-  const [error, setError] = useState('');
+function StudentFormModal({ groups, student, onClose, onSave }) {
+  const [lastName, setLastName] = useState(student?.lastName || '');
+  const [firstName, setFirstName] = useState(student?.firstName || '');
+  const [groupId, setGroupId] = useState(student?.groupId || groups[0]?.id || '');
+  const [parentName, setParentName] = useState(student?.parentName || '');
+  const [phone, setPhone] = useState(student?.phone || '');
+  const [notes, setNotes] = useState(student?.notes || '');
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!lastName.trim() || !firstName.trim()) {
-      setError('Укажите фамилию и имя ученика');
-      return;
-    }
+    if (!lastName.trim() || !firstName.trim() || !groupId) return;
     onSave({
-      ...(initialStudent || {}),
+      id: student?.id,
       lastName: lastName.trim(),
       firstName: firstName.trim(),
       groupId,
-      parentContact: parentContact.trim(),
-      note: note.trim(),
+      parentName: parentName.trim(),
+      phone: phone.trim(),
+      notes: notes.trim(),
     });
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-stone-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div className="fixed inset-0 z-50 bg-stone-900/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
       <form
         onSubmit={handleSubmit}
-        className="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-6 shadow-2xl border border-stone-200 space-y-3.5 max-h-[92vh] overflow-y-auto animate-sheet-up"
+        className="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:p-6 shadow-2xl border border-stone-200 space-y-3.5 max-h-[92vh] overflow-y-auto animate-sheet-up"
       >
         <div className="w-10 h-1 rounded-full bg-stone-300 mx-auto sm:hidden" />
         <div className="flex items-center justify-between pb-2 border-b border-stone-100">
-          <h3 className="text-lg font-extrabold text-stone-900">
-            {initialStudent ? 'Редактировать ученика' : 'Новый ученик'}
+          <h3 className="text-lg font-bold text-stone-900">
+            {student ? 'Редактировать ученика' : 'Новый ученик'}
           </h3>
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-9 h-9 rounded-xl hover:bg-stone-100 text-stone-500 flex items-center justify-center cursor-pointer"
-          >
+          <button type="button" onClick={onClose} className="p-2 rounded-xl text-stone-400">
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {error && (
-          <div className="p-3 rounded-xl bg-rose-50 text-rose-700 text-xs font-semibold">
-            {error}
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-2.5">
           <div>
-            <label className="block text-xs font-bold text-stone-700 mb-1">
-              Фамилия *
-            </label>
+            <label className="block text-xs font-semibold text-stone-600 mb-1">Фамилия *</label>
             <input
               type="text"
+              required
               value={lastName}
               onChange={(e) => setLastName(e.target.value)}
-              placeholder="Каримова"
-              className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm"
+              placeholder="Иванова"
+              className="w-full min-h-[46px] px-3 py-2 rounded-xl border border-stone-300 bg-stone-50"
             />
           </div>
           <div>
-            <label className="block text-xs font-bold text-stone-700 mb-1">
-              Имя *
-            </label>
+            <label className="block text-xs font-semibold text-stone-600 mb-1">Имя *</label>
             <input
               type="text"
+              required
               value={firstName}
               onChange={(e) => setFirstName(e.target.value)}
-              placeholder="Амина"
-              className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm"
+              placeholder="Алиса"
+              className="w-full min-h-[46px] px-3 py-2 rounded-xl border border-stone-300 bg-stone-50"
             />
           </div>
         </div>
 
         <div>
-          <label className="block text-xs font-bold text-stone-700 mb-1">
-            Группа
-          </label>
+          <label className="block text-xs font-semibold text-stone-600 mb-1">Группа *</label>
           <select
+            required
             value={groupId}
             onChange={(e) => setGroupId(e.target.value)}
-            className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm font-medium"
+            className="w-full min-h-[46px] px-3.5 py-2 rounded-xl border border-stone-300 bg-stone-50"
           >
             {groups.map((g) => (
               <option key={g.id} value={g.id}>
@@ -3759,43 +3121,51 @@ function StudentFormModal({ groups, initialStudent, onClose, onSave }) {
           </select>
         </div>
 
+        <div className="grid grid-cols-2 gap-2.5">
+          <div>
+            <label className="block text-xs font-semibold text-stone-600 mb-1">Имя родителя</label>
+            <input
+              type="text"
+              value={parentName}
+              onChange={(e) => setParentName(e.target.value)}
+              placeholder="Елена"
+              className="w-full min-h-[46px] px-3 py-2 rounded-xl border border-stone-300 bg-stone-50"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-stone-600 mb-1">Телефон</label>
+            <input
+              type="tel"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="+998 90 ..."
+              className="w-full min-h-[46px] px-3 py-2 rounded-xl border border-stone-300 bg-stone-50"
+            />
+          </div>
+        </div>
+
         <div>
-          <label className="block text-xs font-bold text-stone-700 mb-1">
-            Контакт для связи (телефон, имя родителя)
-          </label>
+          <label className="block text-xs font-semibold text-stone-600 mb-1">Заметка</label>
           <input
             type="text"
-            value={parentContact}
-            onChange={(e) => setParentContact(e.target.value)}
-            placeholder="+998 90 123-45-67 (мама Дильноза)"
-            className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Возраст, особенности..."
+            className="w-full min-h-[46px] px-3.5 py-2 rounded-xl border border-stone-300 bg-stone-50"
           />
         </div>
 
-        <div>
-          <label className="block text-xs font-bold text-stone-700 mb-1">
-            Заметка преподавателя
-          </label>
-          <textarea
-            rows={2}
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            placeholder="Особенности, любимые материалы..."
-            className="w-full px-3.5 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm"
-          />
-        </div>
-
-        <div className="grid grid-cols-2 sm:flex sm:justify-end gap-2 pt-2">
+        <div className="flex gap-2.5 pt-2">
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[44px] px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-sm font-semibold cursor-pointer"
+            className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl border border-stone-300 text-stone-700 font-semibold text-sm"
           >
             Отмена
           </button>
           <button
             type="submit"
-            className="min-h-[44px] px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold cursor-pointer"
+            className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-semibold text-sm"
           >
             Сохранить
           </button>
@@ -3805,306 +3175,381 @@ function StudentFormModal({ groups, initialStudent, onClose, onSave }) {
   );
 }
 
-function GroupsManageModal({
-  groups,
-  students,
-  onClose,
-  onAddGroup,
-  onDeleteGroup,
-}) {
+function GroupFormModal({ onClose, onSave }) {
   const [name, setName] = useState('');
-  const [schedule, setSchedule] = useState('');
+  const [description, setDescription] = useState('');
 
-  const handleAdd = (e) => {
+  const handleSubmit = (e) => {
     e.preventDefault();
     if (!name.trim()) return;
-    onAddGroup(name.trim(), schedule.trim());
-    setName('');
-    setSchedule('');
+    onSave(name, description);
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-stone-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-6 shadow-2xl border border-stone-200 space-y-4 max-h-[90vh] overflow-y-auto animate-sheet-up">
+    <div className="fixed inset-0 z-50 bg-stone-900/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <form
+        onSubmit={handleSubmit}
+        className="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:p-6 shadow-2xl border border-stone-200 space-y-3.5 animate-sheet-up"
+      >
         <div className="w-10 h-1 rounded-full bg-stone-300 mx-auto sm:hidden" />
         <div className="flex items-center justify-between pb-2 border-b border-stone-100">
-          <h3 className="text-lg font-extrabold text-stone-900">
-            Группы студии
-          </h3>
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-9 h-9 rounded-xl hover:bg-stone-100 text-stone-500 flex items-center justify-center cursor-pointer"
-          >
+          <h3 className="text-lg font-bold text-stone-900">Новая группа</h3>
+          <button type="button" onClick={onClose} className="p-2 rounded-xl text-stone-400">
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="space-y-2 max-h-52 overflow-y-auto">
-          {groups.map((g) => {
-            const count = students.filter((s) => s.groupId === g.id).length;
-            return (
-              <div
-                key={g.id}
-                className="flex items-center justify-between p-3 rounded-2xl bg-stone-50 border border-stone-200/80"
-              >
-                <div>
-                  <div className="text-sm font-bold text-stone-900">{g.name}</div>
-                  <div className="text-xs text-stone-500">
-                    {g.schedule || 'Без расписания'} · Учеников: {count}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onDeleteGroup(g.id)}
-                  className="w-9 h-9 rounded-xl hover:bg-rose-100 text-stone-400 hover:text-rose-600 flex items-center justify-center cursor-pointer"
-                  title="Удалить группу"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            );
-          })}
-        </div>
-
-        <form
-          onSubmit={handleAdd}
-          className="pt-3 border-t border-stone-100 space-y-2.5"
-        >
-          <div className="text-xs font-bold uppercase tracking-wider text-stone-500">
-            Добавить новую группу
-          </div>
+        <div>
+          <label className="block text-xs font-semibold text-stone-600 mb-1">
+            Название группы *
+          </label>
           <input
             type="text"
+            required
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="Название (например: Вечерняя группа)"
-            className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm"
+            placeholder="Например: Младшая группа"
+            className="w-full min-h-[46px] px-3.5 py-2 rounded-xl border border-stone-300 bg-stone-50"
           />
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold text-stone-600 mb-1">
+            Возраст / расписание (необязательно)
+          </label>
           <input
             type="text"
-            value={schedule}
-            onChange={(e) => setSchedule(e.target.value)}
-            placeholder="Дни и время (например: Пн, Ср · 18:00)"
-            className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="5–7 лет, Вт/Чт 16:00"
+            className="w-full min-h-[46px] px-3.5 py-2 rounded-xl border border-stone-300 bg-stone-50"
           />
+        </div>
+
+        <div className="flex gap-2.5 pt-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl border border-stone-300 text-stone-700 font-semibold text-sm"
+          >
+            Отмена
+          </button>
           <button
             type="submit"
-            className="w-full min-h-[46px] py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold cursor-pointer"
+            className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl bg-stone-900 text-white font-semibold text-sm"
           >
             Добавить группу
           </button>
-        </form>
-      </div>
+        </div>
+      </form>
     </div>
   );
 }
 
-function PaymentFormModal({
-  students,
-  groupsMap,
-  defaultStudentId,
-  onClose,
-  onSave,
-}) {
-  const sortedStudents = useMemo(
-    () =>
-      [...students].sort((a, b) => a.lastName.localeCompare(b.lastName, 'ru')),
-    [students]
-  );
-
-  const [studentId, setStudentId] = useState(
-    defaultStudentId || sortedStudents[0]?.id || ''
-  );
-  const [date, setDate] = useState(getTodayISO());
+function PaymentFormModal({ students, groups, preselectedStudentId, onClose, onSave }) {
+  const [studentId, setStudentId] = useState(preselectedStudentId || students[0]?.id || '');
   const [lessonsCount, setLessonsCount] = useState(12);
-  const [amount, setAmount] = useState('600000');
-  const [comment, setComment] = useState('Стандартный абонемент на 12 занятий');
-  const [error, setError] = useState('');
+  const [amount, setAmount] = useState('');
+  const [date, setDate] = useState(getTodayISO());
+  const [comment, setComment] = useState('');
 
-  const handlePreset = (count) => {
-    setLessonsCount(count);
-    if (count === 12) {
-      setAmount('600000');
-      setComment('Стандартный абонемент на 12 занятий');
-    } else if (count === 8) {
-      setAmount('440000');
-      setComment('Абонемент на 8 занятий');
-    } else {
-      setComment(`Индивидуальный абонемент на ${count} зан.`);
-    }
-  };
+  const groupMap = useMemo(() => {
+    const m = {};
+    groups.forEach((g) => {
+      m[g.id] = g;
+    });
+    return m;
+  }, [groups]);
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!studentId) {
-      setError('Выберите ученика');
-      return;
-    }
-    const parsedCount = Number(lessonsCount);
-    if (!parsedCount || parsedCount <= 0) {
-      setError('Укажите корректное количество занятий');
-      return;
-    }
+    if (!studentId || Number(lessonsCount) <= 0) return;
     onSave({
       studentId,
-      date,
-      lessonsCount: parsedCount,
+      lessonsCount: Number(lessonsCount),
       amount: Number(amount) || 0,
-      comment: comment.trim(),
+      date,
+      comment,
     });
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-stone-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div className="fixed inset-0 z-50 bg-stone-900/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
       <form
         onSubmit={handleSubmit}
-        className="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-6 shadow-2xl border border-stone-200 space-y-3.5 max-h-[92vh] overflow-y-auto animate-sheet-up"
+        className="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:p-6 shadow-2xl border border-stone-200 space-y-3.5 max-h-[92vh] overflow-y-auto animate-sheet-up"
       >
         <div className="w-10 h-1 rounded-full bg-stone-300 mx-auto sm:hidden" />
         <div className="flex items-center justify-between pb-2 border-b border-stone-100">
-          <h3 className="text-lg font-extrabold text-stone-900">
-            Оформление абонемента
-          </h3>
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-9 h-9 rounded-xl hover:bg-stone-100 text-stone-500 flex items-center justify-center cursor-pointer"
-          >
+          <h3 className="text-lg font-bold text-stone-900">Оплата / Абонемент</h3>
+          <button type="button" onClick={onClose} className="p-2 rounded-xl text-stone-400">
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {error && (
-          <div className="p-3 rounded-xl bg-rose-50 text-rose-700 text-xs font-semibold">
-            {error}
-          </div>
-        )}
-
         <div>
-          <label className="block text-xs font-bold text-stone-700 mb-1">
-            Ученик *
-          </label>
+          <label className="block text-xs font-semibold text-stone-600 mb-1">Ученик *</label>
           <select
+            required
             value={studentId}
             onChange={(e) => setStudentId(e.target.value)}
-            className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm font-bold"
+            className="w-full min-h-[46px] px-3.5 py-2 rounded-xl border border-stone-300 bg-stone-50"
           >
-            {sortedStudents.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.lastName} {s.firstName} (
-                {groupsMap[s.groupId]?.name || 'Без группы'})
-              </option>
-            ))}
+            {students.map((st) => {
+              const g = groupMap[st.groupId];
+              return (
+                <option key={st.id} value={st.id}>
+                  {st.lastName} {st.firstName} {g ? `(${g.name})` : ''}
+                </option>
+              );
+            })}
           </select>
         </div>
 
         <div>
-          <label className="block text-xs font-bold text-stone-700 mb-1.5">
-            Количество занятий (абонемент бессрочный)
+          <label className="block text-xs font-semibold text-stone-600 mb-1">
+            Количество оплаченных занятий *
           </label>
           <div className="grid grid-cols-3 gap-2 mb-2">
             <button
               type="button"
-              onClick={() => handlePreset(12)}
-              className={`min-h-[42px] py-2 rounded-xl text-xs font-extrabold border transition-colors cursor-pointer ${
+              onClick={() => setLessonsCount(12)}
+              className={`min-h-[42px] rounded-xl border text-xs font-bold ${
                 Number(lessonsCount) === 12
                   ? 'bg-emerald-600 text-white border-emerald-600'
-                  : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                  : 'bg-stone-50 text-stone-700 border-stone-200'
               }`}
             >
               12 занятий
             </button>
             <button
               type="button"
-              onClick={() => handlePreset(8)}
-              className={`min-h-[42px] py-2 rounded-xl text-xs font-extrabold border transition-colors cursor-pointer ${
+              onClick={() => setLessonsCount(8)}
+              className={`min-h-[42px] rounded-xl border text-xs font-bold ${
                 Number(lessonsCount) === 8
                   ? 'bg-emerald-600 text-white border-emerald-600'
-                  : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                  : 'bg-stone-50 text-stone-700 border-stone-200'
               }`}
             >
               8 занятий
             </button>
             <button
               type="button"
-              onClick={() => handlePreset(4)}
-              className={`min-h-[42px] py-2 rounded-xl text-xs font-extrabold border transition-colors cursor-pointer ${
-                Number(lessonsCount) !== 12 && Number(lessonsCount) !== 8
+              onClick={() => setLessonsCount(4)}
+              className={`min-h-[42px] rounded-xl border text-xs font-bold ${
+                Number(lessonsCount) === 4
                   ? 'bg-emerald-600 text-white border-emerald-600'
-                  : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                  : 'bg-stone-50 text-stone-700 border-stone-200'
               }`}
             >
-              Другое
+              4 занятия
             </button>
           </div>
           <input
             type="number"
-            min={1}
-            max={200}
+            min="1"
+            max="200"
+            required
             value={lessonsCount}
             onChange={(e) => setLessonsCount(e.target.value)}
-            className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm font-bold"
+            className="w-full min-h-[46px] px-3.5 py-2 rounded-xl border border-stone-300 bg-stone-50 font-bold"
           />
+          <p className="text-[11px] text-emerald-700 mt-1">
+            Абонемент бессрочный — действует до полного использования всех занятий.
+          </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-2.5">
           <div>
-            <label className="block text-xs font-bold text-stone-700 mb-1">
-              Дата оплаты
-            </label>
+            <label className="block text-xs font-semibold text-stone-600 mb-1">Сумма (сум)</label>
             <input
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm"
+              type="number"
+              min="0"
+              step="1000"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              placeholder="480000"
+              className="w-full min-h-[46px] px-3 py-2 rounded-xl border border-stone-300 bg-stone-50"
             />
           </div>
           <div>
-            <label className="block text-xs font-bold text-stone-700 mb-1">
-              Сумма (в сумах)
-            </label>
+            <label className="block text-xs font-semibold text-stone-600 mb-1">Дата оплаты *</label>
             <input
-              type="number"
-              min={0}
-              step={1000}
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              placeholder="600000"
-              className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm font-bold"
+              type="date"
+              required
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              className="w-full min-h-[46px] px-3 py-2 rounded-xl border border-stone-300 bg-stone-50"
             />
           </div>
         </div>
 
         <div>
-          <label className="block text-xs font-bold text-stone-700 mb-1">
-            Комментарий
-          </label>
+          <label className="block text-xs font-semibold text-stone-600 mb-1">Комментарий</label>
           <input
             type="text"
             value={comment}
             onChange={(e) => setComment(e.target.value)}
-            placeholder="Наличные / перевод на карту / заметка"
-            className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-stone-50 border border-stone-200 text-base sm:text-sm"
+            placeholder="Наличные / Payme / Click..."
+            className="w-full min-h-[46px] px-3.5 py-2 rounded-xl border border-stone-300 bg-stone-50"
           />
         </div>
 
-        <div className="grid grid-cols-2 sm:flex sm:justify-end gap-2 pt-2">
+        <div className="flex gap-2.5 pt-2">
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[44px] px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-sm font-semibold cursor-pointer"
+            className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl border border-stone-300 text-stone-700 font-semibold text-sm"
           >
             Отмена
           </button>
           <button
             type="submit"
-            className="min-h-[44px] px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold cursor-pointer"
+            className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm"
           >
             Зачислить
           </button>
         </div>
       </form>
+    </div>
+  );
+}
+
+function BackupModal({ counts, onExport, onImport, onReset, onClose }) {
+  const fileInputRef = useRef(null);
+
+  return (
+    <div className="fixed inset-0 z-50 bg-stone-900/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:p-6 shadow-2xl border border-stone-200 space-y-4 max-h-[90vh] overflow-y-auto animate-sheet-up">
+        <div className="w-10 h-1 rounded-full bg-stone-300 mx-auto sm:hidden" />
+        <div className="flex items-center justify-between pb-2 border-b border-stone-100">
+          <h3 className="text-lg font-bold text-stone-900">Хранение и резервная копия</h3>
+          <button type="button" onClick={onClose} className="p-2 rounded-xl text-stone-400">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-1">
+          <div className="font-bold">Автосохранение включено</div>
+          <div>
+            Все данные автоматически сохраняются в памяти этого браузера: групп — {counts.groups},
+            учеников — {counts.students}, занятий — {counts.lessons}, оплат — {counts.payments}.
+          </div>
+        </div>
+
+        <div className="space-y-2.5">
+          <button
+            type="button"
+            onClick={onExport}
+            className="w-full min-h-[48px] px-4 py-2.5 rounded-2xl bg-stone-900 text-white font-semibold text-sm flex items-center justify-center gap-2"
+          >
+            <Download className="w-4 h-4" />
+            <span>Скачать резервную копию (.json)</span>
+          </button>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json,application/json"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) onImport(file);
+              e.target.value = '';
+            }}
+          />
+
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="w-full min-h-[48px] px-4 py-2.5 rounded-2xl border border-stone-300 text-stone-800 font-semibold text-sm flex items-center justify-center gap-2 hover:bg-stone-50"
+          >
+            <Upload className="w-4 h-4" />
+            <span>Восстановить из файла (.json)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onReset}
+            className="w-full min-h-[44px] px-4 py-2 rounded-2xl text-rose-600 text-xs font-semibold hover:bg-rose-50"
+          >
+            Очистить все данные журнала
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ReportPreviewModal({ report, onClose, onNotify }) {
+  const handleDownload = () => {
+    const link = document.createElement('a');
+    link.href = report.dataUrl;
+    link.download = report.fileName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    onNotify('Отчёт JPG скачан');
+  };
+
+  const handleShare = async () => {
+    try {
+      const res = await fetch(report.dataUrl);
+      const blob = await res.blob();
+      const file = new File([blob], report.fileName, { type: 'image/jpeg' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          files: [file],
+          title: `Отчёт: ${report.studentName}`,
+        });
+        return;
+      }
+    } catch {
+      // fallback to download
+    }
+    handleDownload();
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-stone-900/60 flex items-end sm:items-center justify-center p-0 sm:p-5">
+      <div className="bg-white rounded-t-3xl sm:rounded-3xl max-w-2xl w-full p-4 pb-[calc(5rem+env(safe-area-inset-bottom))] sm:p-6 shadow-2xl border border-stone-200 flex flex-col max-h-[92vh] animate-sheet-up">
+        <div className="w-10 h-1 rounded-full bg-stone-300 mx-auto mb-2 sm:hidden" />
+        <div className="flex items-center justify-between pb-2.5 border-b border-stone-100 shrink-0">
+          <h3 className="text-base sm:text-lg font-bold text-stone-900">
+            Отчёт для родителя (JPG)
+          </h3>
+          <button type="button" onClick={onClose} className="p-2 rounded-xl text-stone-400">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto my-3 rounded-2xl border border-stone-200 bg-stone-100 p-2">
+          <img
+            src={report.dataUrl}
+            alt="Отчёт ученика"
+            className="w-full h-auto rounded-xl shadow-xs"
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleDownload}
+            className="min-h-[48px] px-4 py-2.5 rounded-2xl bg-stone-900 text-white font-semibold text-sm flex items-center justify-center gap-1.5"
+          >
+            <Download className="w-4 h-4" />
+            <span>Скачать JPG</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleShare}
+            className="min-h-[48px] px-4 py-2.5 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white font-semibold text-sm flex items-center justify-center gap-1.5"
+          >
+            <Share2 className="w-4 h-4" />
+            <span>Отправить</span>
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
